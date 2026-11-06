@@ -1,0 +1,48 @@
+/* Header: brand, week title and the toolbar. */
+.topbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 1.25rem 1.5rem 0.75rem;
+  border-bottom: 2px solid var(--accent);
+}
+
+.brand {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--secondary);
+}
+
+.week-label {
+  margin: 0.1rem 0 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 2.4rem;
+  line-height: 1;
+}
+
+.week-range {
+  margin: 0.35rem 0 0;
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  color: var(--text-soft);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.week-nav { display: flex; }
+
+/* Small screens (keep the breakpoint in sync across files) */
+@media (max-width: 760px) {
+  .topbar { flex-direction: column; align-items: flex-start; }
+  .controls { width: 100%; justify-content: space-between; }
+  .week-label { font-size: 1.8rem; }
+}

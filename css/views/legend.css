@@ -1,0 +1,32 @@
+/* Category key above the calendar. */
+.legend-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  padding: 0.6rem 1.5rem;
+}
+.legend-bar .tab { font-size: 0.8rem; margin: 0; color: var(--text-soft); }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+.legend li::before {
+  content: "";
+  display: inline-block;
+  width: 1.4em;
+  height: 0.55em;
+  margin-right: 0.4em;
+  background: var(--c);
+  border-left: 3px solid color-mix(in srgb, var(--c) var(--event-bar), var(--text));
+  vertical-align: middle;
+  transform: skewX(-15deg);
+}

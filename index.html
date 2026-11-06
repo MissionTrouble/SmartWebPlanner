@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Web Planner</title>
+  <script>
+    // Apply the saved (or system) theme before first paint to avoid a flash.
+    document.documentElement.dataset.theme = localStorage.getItem("swp.theme") ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Courier+Prime:wght@400;700&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+  <!-- order matters: tokens, then shared basics, then specific parts -->
+  <link rel="stylesheet" href="css/base/theme.css">
+  <link rel="stylesheet" href="css/base/base.css">
+  <link rel="stylesheet" href="css/base/buttons.css">
+  <link rel="stylesheet" href="css/layout/topbar.css">
+  <link rel="stylesheet" href="css/views/legend.css">
+  <link rel="stylesheet" href="css/views/week-view.css">
+  <link rel="stylesheet" href="css/views/entries.css">
+  <link rel="stylesheet" href="css/dialogs/dialog.css">
+  <link rel="stylesheet" href="css/dialogs/event-dialog.css">
+  <link rel="stylesheet" href="css/dialogs/category-dialog.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-block">
+      <p class="brand">Smart Web Planner</p>
+      <h1 id="week-label" class="week-label"></h1>
+      <p id="week-range" class="week-range"></p>
+    </div>
+
+    <div class="controls">
+      <nav class="week-nav" aria-label="Week navigation">
+        <button id="prev-week" class="tab" aria-label="Previous week">&lsaquo; prev</button>
+        <button id="today-btn" class="tab">this week</button>
+        <button id="next-week" class="tab" aria-label="Next week">next &rsaquo;</button>
+      </nav>
+      <button id="new-event-btn" class="stamp">+ add entry</button>
+      <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"></button>
+    </div>
+  </header>
+
+  <div class="legend-bar">
+    <ul class="legend" id="legend" aria-label="Key">
+      <!-- one entry per category, inserted by JS -->
+    </ul>
+    <button id="edit-categories-btn" class="tab">edit categories</button>
+  </div>
+
+  <p id="calendar-error" class="form-error calendar-error" role="alert" hidden></p>
+
+  <main class="calendar">
+    <div class="calendar-header" id="calendar-header">
+      <!-- corner cell + 7 day headers inserted by JS -->
+    </div>
+    <div class="calendar-body" id="calendar-body">
+      <div class="time-gutter" id="time-gutter"></div>
+      <div class="days" id="days"></div>
+    </div>
+  </main>
+
+  <!-- Add / edit event dialog -->
+  <dialog id="event-dialog">
+    <form id="event-form" method="dialog">
+      <div class="dialog-head">
+        <h3 id="dialog-title">New entry</h3>
+        <!-- aria-pressed="true" = locked; CSS shows the matching icon -->
+        <button type="button" id="f-locked" class="lock-toggle" aria-pressed="false" aria-label="Locked">
+          <svg class="icon-locked" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="1.5"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+          <svg class="icon-unlocked" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="1.5"/>
+            <path d="M8 11V7a4 4 0 0 1 7.75-1.4"/>
+          </svg>
+        </button>
+      </div>
+
+      <label>Title
+        <input type="text" id="f-title" required maxlength="100">
+      </label>
+
+      <label>Type
+        <select id="f-type">
+          <!-- options inserted by JS from the category list -->
+        </select>
+      </label>
+
+      <label>Date
+        <input type="date" id="f-date" required>
+      </label>
+
+      <div class="row">
+        <label>Start
+          <input type="time" id="f-start" required step="900">
+        </label>
+        <label>End
+          <input type="time" id="f-end" required step="900">
+        </label>
+      </div>
+
+      <label>Priority
+        <select id="f-priority">
+          <option value="">None</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+
+      <label>Notes
+        <textarea id="f-notes" rows="2" maxlength="500"></textarea>
+      </label>
+
+      <p id="form-error" class="form-error" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" id="delete-btn" class="tab tab-danger" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancel-btn" class="tab">Cancel</button>
+        <button type="submit" class="stamp">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Category manager dialog -->
+  <dialog id="category-dialog">
+    <form id="category-form" method="dialog">
+      <h3>Categories</h3>
+
+      <ul id="category-list" class="category-list">
+        <!-- rows inserted by JS -->
+      </ul>
+
+      <button type="button" id="add-category-btn" class="tab">+ add category</button>
+
+      <p id="category-error" class="form-error" hidden></p>
+
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="category-cancel-btn" class="tab">Cancel</button>
+        <button type="submit" class="stamp">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
