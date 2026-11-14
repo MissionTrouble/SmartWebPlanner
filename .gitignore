@@ -1,0 +1,22 @@
+/SmartWebPlanner/target/
+
+# Maven build output
+target/
+**/target/
+
+# NetBeans local settings
+nbproject/private/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.local.properties
+secrets.properties
+
+# macOS
+.DS_Store
+
+# IDE settings
+.idea/
+.vscode/
