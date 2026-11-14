@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="css/dialogs/dialog.css">
   <link rel="stylesheet" href="css/dialogs/event-dialog.css">
   <link rel="stylesheet" href="css/dialogs/category-dialog.css">
+  <link rel="stylesheet" href="css/dialogs/agent-dialog.css">
 </head>
 <body>
   <header class="topbar">
@@ -38,6 +39,7 @@
         <button id="today-btn" class="tab">this week</button>
         <button id="next-week" class="tab" aria-label="Next week">next &rsaquo;</button>
       </nav>
+      <button id="agent-btn" class="tab">ask ai</button>
       <button id="new-event-btn" class="stamp">+ add entry</button>
       <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"></button>
     </div>
@@ -144,6 +146,37 @@
         <span class="spacer"></span>
         <button type="button" id="category-cancel-btn" class="tab">Cancel</button>
         <button type="submit" class="stamp">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- AI planner dialog: goal -> AgentServlet -> Gemini -> tools -->
+  <dialog id="agent-dialog">
+    <form id="agent-form" method="dialog">
+      <h3>Ask the planner</h3>
+
+      <label for="agent-goal">What do you want done?</label>
+      <textarea id="agent-goal" rows="3" maxlength="1000"
+        placeholder="e.g. I have a 2 hour lab report due Friday. Add it and find time for it."></textarea>
+
+      <div class="agent-examples">
+        <button type="button" class="tab" data-example="What tasks do I still have to do, and when are they due?">what's due?</button>
+        <button type="button" class="tab" data-example="Schedule time this week for my open tasks, before their deadlines, without overlapping anything.">schedule my tasks</button>
+        <button type="button" class="tab" data-example="When am I free tomorrow between 8am and 10pm?">free time tomorrow</button>
+      </div>
+
+      <p id="agent-status" class="agent-status" role="status" hidden></p>
+
+      <div id="agent-result" class="agent-result" hidden>
+        <p id="agent-reply" class="agent-reply"></p>
+        <h4 id="agent-steps-head">Tool calls</h4>
+        <ol id="agent-steps" class="agent-steps"></ol>
+      </div>
+
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="agent-close-btn" class="tab">Close</button>
+        <button type="submit" id="agent-ask-btn" class="stamp">Ask</button>
       </div>
     </form>
   </dialog>

@@ -21,9 +21,13 @@ import java.time.Duration;
  */
 public class GeminiClient {
     
+    // Gemini model; can be overridden with the GEMINI_MODEL environment variable
+    private static final String MODEL = envOr("GEMINI_MODEL", "gemini-3.5-flash-lite");
+
     // Gemini API endpoint for responses and tool calls
-    private static final String API_URI = "https://generativelanguage.googleapis.com/"
-            + "v1beta/models/gemini-3.5-flash-lite:generateContent"; 
+    // (GEMINI_BASE_URL is only for pointing tests at a local fake server)
+    private static final String API_URI = envOr("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
+            + "/v1beta/models/" + MODEL + ":generateContent";
     
     private final HttpClient client; 
     
@@ -217,5 +221,101 @@ public class GeminiClient {
         
         // Throw exception if Gemini did not generate a function call
         throw new IOException("Gemini did not return a function call.");
+    }
+
+    /*
+     * Multi-turn version used by the agent loop (PlannerAgent): sends the whole
+     * conversation so far plus every tool from ToolExecutor, and returns the
+     * model's reply turn ({"role":"model","parts":[...]}) unchanged, so it can
+     * be appended to the conversation (Gemini 3 needs its thought signatures back).
+     */
+    public JsonObject generateContent(String systemPrompt, JsonArray contents, JsonArray functionDeclarations)
+            throws IOException, InterruptedException {
+        return generateContent(systemPrompt, contents, functionDeclarations, true);
+    }
+
+    /* Same, but allowTools=false forces a plain-text answer (functionCallingConfig mode NONE). */
+    public JsonObject generateContent(String systemPrompt, JsonArray contents, JsonArray functionDeclarations,
+            boolean allowTools) throws IOException, InterruptedException {
+
+        String apiKey = System.getenv("GEMINI_API_KEY");
+
+        if (apiKey == null || apiKey.isBlank()){
+            throw new IllegalStateException("GEMINI_API_KEY is not configured.");
+        }
+
+        // System instruction: who the agent is, today's date, how to use tools
+        JsonObject systemPart = new JsonObject();
+        systemPart.addProperty("text", systemPrompt);
+        JsonArray systemParts = new JsonArray();
+        systemParts.add(systemPart);
+        JsonObject systemInstruction = new JsonObject();
+        systemInstruction.add("parts", systemParts);
+
+        // Register all function declarations
+        JsonObject tool = new JsonObject();
+        tool.add("functionDeclarations", functionDeclarations);
+        JsonArray tools = new JsonArray();
+        tools.add(tool);
+
+        JsonObject body = new JsonObject();
+        body.add("systemInstruction", systemInstruction);
+        body.add("contents", contents);
+        body.add("tools", tools);
+
+        if (!allowTools){
+            JsonObject functionConfig = new JsonObject();
+            functionConfig.addProperty("mode", "NONE");
+            JsonObject config = new JsonObject();
+            config.add("functionCallingConfig", functionConfig);
+            body.add("toolConfig", config);
+        }
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(API_URI))
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", apiKey)
+                .timeout(Duration.ofSeconds(60))
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                .build();
+
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+        JsonObject result;
+        try {
+            result = JsonParser.parseString(response.body()).getAsJsonObject();
+        } catch (RuntimeException e) {
+            result = new JsonObject();
+        }
+
+        // Report Gemini's own error message when there is one
+        if (response.statusCode() != 200){
+            String message = response.body();
+            if (result.has("error") && result.getAsJsonObject("error").has("message")){
+                message = result.getAsJsonObject("error").get("message").getAsString();
+            }
+            throw new IOException("Gemini API error " + response.statusCode() + ": " + message);
+        }
+
+        JsonArray candidates = result.getAsJsonArray("candidates");
+
+        if (candidates == null || candidates.isEmpty()
+                || !candidates.get(0).getAsJsonObject().has("content")){
+            throw new IOException("Gemini returned no answer.");
+        }
+
+        JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
+        if (!content.has("parts")) content.add("parts", new JsonArray());
+        if (!content.has("role")) content.addProperty("role", "model");
+        return content;
+    }
+
+    public static String model(){
+        return MODEL;
+    }
+
+    private static String envOr(String name, String fallback){
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? fallback : value;
     }
 }

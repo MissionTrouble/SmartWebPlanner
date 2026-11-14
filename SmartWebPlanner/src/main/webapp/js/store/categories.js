@@ -10,20 +10,15 @@
 import { Emitter } from "../util/emitter.js";
 import { EventStore } from "./events.js";
 import { validateCategories, assertValid } from "../model/validate.js";
+import { api } from "../util/api.js";
 
-const KEY = "swp.categories";
+/** Server JSON -> { id, name, color } */
+const fromServer = c => ({ id: String(c.category_id), name: c.name, color: c.color });
 
 // Soft pastels that read well as a wash on light paper and on near-black.
 export const PASTELS = [
   "#f4b6c2", "#f7c9a9", "#f3e1a0", "#c8e6b0", "#a9d8d3",
   "#a8cbe8", "#b9bfe6", "#d4bce8", "#e6b9d8", "#d9c6b0",
-];
-
-const DEFAULTS = [
-  { id: "task",  name: "Task",  color: "#b9bfe6" },
-  { id: "class", name: "Class", color: "#a9d8d3" },
-  { id: "work",  name: "Work",  color: "#f7c9a9" },
-  { id: "other", name: "Other", color: "#e6b9d8" },
 ];
 
 const FALLBACK_COLOR = "#cccccc";
@@ -32,11 +27,9 @@ class CategoryStoreImpl extends Emitter {
   #categories = [];
 
   async load() {
-    let saved = null;
-    try {
-      saved = JSON.parse(localStorage.getItem(KEY));
-    } catch { /* fall through to defaults */ }
-    this.#categories = Array.isArray(saved) && saved.length ? saved : DEFAULTS.map(c => ({ ...c }));
+    // The server creates the default categories for a user who has none.
+    const data = await api("categories");
+    this.#categories = data.categories.map(fromServer);
     return this.all();
   }
 
@@ -68,19 +61,20 @@ class CategoryStoreImpl extends Emitter {
   /**
    * Replace the whole category list in one operation: validate, move entries
    * out of removed categories (see previewReplace), then save.
-   * Backend: a single PUT /api/categories that does all of this server-side,
-   * so a failure can't leave events pointing at an unsaved category.
+   * A single PUT /api/categories does all of this server-side in one
+   * transaction, so a failure can't leave events pointing at an unsaved
+   * category. New categories get their real ids from the response.
    */
   async replaceAll(next) {
     next = next.map(c => ({ ...c, name: c.name.trim() }));
     assertValid(validateCategories(next));
 
     const removedIds = this.#removedBy(next);
-    localStorage.setItem(KEY, JSON.stringify(next));
+    const data = await api("categories", { method: "PUT", body: { categories: next } });
     // Update the cache before events change, so any re-render already sees
     // the new colours.
-    this.#categories = next;
-    if (removedIds.length) await EventStore.reassignType(removedIds, next[0].id);
+    this.#categories = data.categories.map(fromServer);
+    if (removedIds.length) await EventStore.reassignType(removedIds, this.#categories[0].id);
     this.emit("change");
   }
 

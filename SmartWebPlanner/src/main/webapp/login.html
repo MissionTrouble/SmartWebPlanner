@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Log in · Smart Web Planner</title>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("swp.theme") ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Courier+Prime:wght@400;700&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/base/theme.css">
+  <link rel="stylesheet" href="css/base/base.css">
+  <link rel="stylesheet" href="css/base/buttons.css">
+  <style>
+    body { align-items: center; justify-content: center; padding: 1rem; }
+    .login-card {
+      width: min(100%, 22rem);
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .login-card h1 { font-family: var(--serif); font-weight: 400; margin: 0 0 0.5rem; }
+    .login-card label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
+    .login-card input {
+      font: inherit;
+      padding: 0.5rem 0.6rem;
+      color: inherit;
+      background: transparent;
+      border: 1px solid currentColor;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <!-- POSTs to the login servlet (AuthServlet, /api/login) -->
+  <form class="login-card" id="login-form" method="post" action="api/login">
+    <h1>Smart Web Planner</h1>
+    <label>Username
+      <input name="username" autocomplete="username" required maxlength="50" autofocus>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required maxlength="200">
+    </label>
+    <p class="form-error" id="login-error" role="alert" hidden></p>
+    <button class="stamp" type="submit">log in</button>
+  </form>
+
+  <script>
+    const form = document.getElementById("login-form");
+    const error = document.getElementById("login-error");
+
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      error.hidden = true;
+      try {
+        const res = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)) });
+        const data = await res.json();
+        if (data.success) {
+          location.href = "index.html";
+          return;
+        }
+        error.textContent = data.error;
+      } catch {
+        error.textContent = "Couldn't reach the server. Please try again.";
+      }
+      error.hidden = false;
+    });
+  </script>
+</body>
+</html>
