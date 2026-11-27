@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Create account · Smart Web Planner</title>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("swp.theme") ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Courier+Prime:wght@400;700&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/base/theme.css">
+  <link rel="stylesheet" href="css/base/base.css">
+  <link rel="stylesheet" href="css/base/buttons.css">
+  <style>
+    body { align-items: center; justify-content: center; padding: 1rem; }
+    .login-card {
+      width: min(100%, 22rem);
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .login-card h1 { font-family: var(--serif); font-weight: 400; margin: 0 0 0.5rem; }
+    .login-card label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
+    .login-card input {
+      font: inherit;
+      padding: 0.5rem 0.6rem;
+      color: inherit;
+      background: transparent;
+      border: 1px solid currentColor;
+      border-radius: 6px;
+    }
+    .login-card .hint { font-size: 0.8rem; opacity: 0.75; }
+    .login-card .switch { font-size: 0.9rem; text-align: center; margin: 0; }
+    .login-card .switch a { color: inherit; }
+  </style>
+</head>
+<body>
+  <!-- POSTs to the registration servlet (AuthServlet, /api/register). The
+       server enforces the same rules; the attributes here are for quick feedback. -->
+  <form class="login-card" id="register-form" method="post" action="api/register">
+    <h1>Create account</h1>
+    <label>Username
+      <input name="username" autocomplete="username" required minlength="3" maxlength="50"
+             pattern="[A-Za-z0-9_.\-]+" autofocus>
+      <span class="hint">3–50 characters: letters, numbers, _ . -</span>
+    </label>
+    <label>Password
+      <input name="password" id="password" type="password" autocomplete="new-password"
+             required minlength="8" maxlength="200">
+      <span class="hint">At least 8 characters</span>
+    </label>
+    <label>Confirm password
+      <input id="confirm" type="password" autocomplete="new-password" required maxlength="200">
+    </label>
+    <p class="form-error" id="register-error" role="alert" hidden></p>
+    <button class="stamp" type="submit">create account</button>
+    <p class="switch">Already have an account? <a href="login.html">Log in</a></p>
+  </form>
+
+  <script>
+    const form = document.getElementById("register-form");
+    const error = document.getElementById("register-error");
+    const password = document.getElementById("password");
+    const confirm = document.getElementById("confirm");
+
+    function showError(message) {
+      error.textContent = message;
+      error.hidden = false;
+    }
+
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      error.hidden = true;
+      if (password.value !== confirm.value) {
+        showError("Passwords don't match.");
+        confirm.focus();
+        return;
+      }
+      try {
+        // confirm has no name attribute, so only username and password are sent.
+        const res = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)) });
+        const data = await res.json();
+        if (data.success) {
+          location.href = "index.html";
+          return;
+        }
+        showError(data.error);
+      } catch {
+        showError("Couldn't reach the server. Please try again.");
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,7 +1,11 @@
 package com.smartwebplanner.web;
 
 import com.google.gson.JsonObject;
-import com.smartwebplanner.db.Db;
+import com.smartwebplanner.auth.AuthService;
+import com.smartwebplanner.auth.CredentialRules;
+import com.smartwebplanner.auth.JdbcUserRepository;
+import com.smartwebplanner.auth.Sha256PasswordHasher;
+import com.smartwebplanner.auth.User;
 import com.smartwebplanner.tools.Args;
 import com.smartwebplanner.tools.ToolError;
 import com.smartwebplanner.tools.ToolResult;
@@ -11,22 +15,25 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.util.HexFormat;
 
 /**
- * POST /api/login   username, password  -> starts a session
- * POST /api/logout                      -> ends it
- * GET  /api/session                     -> who is logged in
+ * POST /api/register  username, password  -> creates an account and logs it in
+ * POST /api/login     username, password  -> starts a session
+ * POST /api/logout                        -> ends it
+ * GET  /api/session                       -> who is logged in
+ *
+ * Only translates HTTP to and from {@link AuthService}; validation, hashing
+ * and storage live in the com.smartwebplanner.auth package.
  */
-@WebServlet(urlPatterns = {"/api/login", "/api/logout", "/api/session"})
+@WebServlet(urlPatterns = {"/api/register", "/api/login", "/api/logout", "/api/session"})
 public class AuthServlet extends ApiServlet {
+
+    private AuthService auth;
+
+    @Override
+    public void init() {
+        auth = new AuthService(new JdbcUserRepository(), new Sha256PasswordHasher(), new CredentialRules());
+    }
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -38,13 +45,14 @@ public class AuthServlet extends ApiServlet {
         Object id = session == null ? null : session.getAttribute(SESSION_USER_ID);
         JsonObject out = ToolResult.success();
         out.addProperty("loggedIn", id != null);
-        if (id != null) out.add("user", user((Integer) id, (String) session.getAttribute(SESSION_USERNAME)));
+        if (id != null) out.add("user", json(new User((Integer) id, (String) session.getAttribute(SESSION_USERNAME))));
         send(resp, 200, out);
     }
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         switch (req.getServletPath()) {
+            case "/api/register" -> register(req, resp);
             case "/api/login" -> login(req, resp);
             case "/api/logout" -> {
                 HttpSession session = req.getSession(false);
@@ -55,67 +63,48 @@ public class AuthServlet extends ApiServlet {
         }
     }
 
-    private void login(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String username;
-        String password;
+    private void register(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
             Args args = new Args(readInput(req));
-            username = args.requiredStr("username", 50);
-            password = args.requiredStr("password", 200);
+            // Length limits are checked by CredentialRules; the Args limits only stop huge input.
+            User user = auth.register(args.requiredStr("username", 200), args.requiredStr("password", 1000));
+            startSession(req, user);
+            send(resp, 201, userResponse(user));
         } catch (ToolError e) {
             send(resp, ToolResult.error(e.status(), e.getMessage()));
-            return;
-        }
-
-        Connection c = null;
-        PreparedStatement ps = null;
-        ResultSet rs = null;
-        try {
-            c = Db.connect();
-            ps = c.prepareStatement(
-                "SELECT user_id, username, password_salt, password_hash FROM users WHERE username = ?");
-            ps.setString(1, username);
-            rs = ps.executeQuery();
-            if (!rs.next() || !passwordMatches(password, rs.getString("password_salt"), rs.getString("password_hash"))) {
-                send(resp, ToolResult.error(401, "Wrong username or password."));
-                return;
-            }
-            int userId = rs.getInt("user_id");
-            String name = rs.getString("username");
-
-            // Fresh session id on login (prevents session fixation).
-            HttpSession old = req.getSession(false);
-            if (old != null) old.invalidate();
-            HttpSession session = req.getSession(true);
-            session.setAttribute(SESSION_USER_ID, userId);
-            session.setAttribute(SESSION_USERNAME, name);
-
-            JsonObject out = ToolResult.success();
-            out.add("user", user(userId, name));
-            send(resp, 200, out);
-        } catch (SQLException e) {
-            send(resp, ToolResult.error(500, ToolError.database(e).getMessage()));
-        } finally {
-            Db.close(rs, ps, c);
         }
     }
 
-    /** Stored hash is hex SHA-256(salt + password), matching SHA2(CONCAT(salt, pw), 256) in seed.sql. */
-    static boolean passwordMatches(String password, String salt, String storedHex) {
+    private void login(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
-            byte[] actual = MessageDigest.getInstance("SHA-256")
-                .digest((salt + password).getBytes(StandardCharsets.UTF_8));
-            byte[] expected = HexFormat.of().parseHex(storedHex);
-            return MessageDigest.isEqual(actual, expected);
-        } catch (NoSuchAlgorithmException | IllegalArgumentException e) {
-            return false;
+            Args args = new Args(readInput(req));
+            User user = auth.login(args.requiredStr("username", 50), args.requiredStr("password", 200));
+            startSession(req, user);
+            send(resp, 200, userResponse(user));
+        } catch (ToolError e) {
+            send(resp, ToolResult.error(e.status(), e.getMessage()));
         }
     }
 
-    private static JsonObject user(int id, String username) {
+    /** Replace any existing session with a fresh one (prevents session fixation). */
+    private static void startSession(HttpServletRequest req, User user) {
+        HttpSession old = req.getSession(false);
+        if (old != null) old.invalidate();
+        HttpSession session = req.getSession(true);
+        session.setAttribute(SESSION_USER_ID, user.id());
+        session.setAttribute(SESSION_USERNAME, user.username());
+    }
+
+    private static JsonObject userResponse(User user) {
+        JsonObject out = ToolResult.success();
+        out.add("user", json(user));
+        return out;
+    }
+
+    private static JsonObject json(User user) {
         JsonObject u = new JsonObject();
-        u.addProperty("id", id);
-        u.addProperty("username", username);
+        u.addProperty("id", user.id());
+        u.addProperty("username", user.username());
         return u;
     }
 }
