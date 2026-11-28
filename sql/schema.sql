@@ -10,6 +10,7 @@ SET NAMES utf8mb4;
 DROP TABLE IF EXISTS agent_log;
 DROP TABLE IF EXISTS events;
 DROP TABLE IF EXISTS tasks;
+DROP TABLE IF EXISTS recurring_tasks;
 DROP TABLE IF EXISTS categories;
 DROP TABLE IF EXISTS users;
 
@@ -38,6 +39,28 @@ CREATE TABLE categories (
     CONSTRAINT chk_categories_color CHECK (color REGEXP '^#[0-9A-Fa-f]{6}$')
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
+
+-- Recurrence rules for groups of repeating tasks
+CREATE TABLE recurring_tasks (
+    recurrence_id	INT		NOT NULL AUTO_INCREMENT,
+    user_id		INT		NOT NULL,
+    frequency		VARCHAR(10)	NOT NULL,
+    first_deadline	DATETIME	NOT NULL,
+    repeat_until	DATE		NOT NULL,
+    created_at		IMESTAMP	NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recurrence_id),
+    CONSTRAINT fk_recurring_tasks_user
+	FOREIGN KEY (user_id)
+	REFERENCES users (user_id) ON DELETE CASCADE,
+    CONSTRAINT chk_recurrence_frequency
+	CHECK (fréquence IN (
+	    'daily', 'weekly', 'biweekly', 'monthly'
+	)),
+    CONSTRAINT chk_recurrence_dates
+	CHECK (repeat_until >= DATE(first_deadline))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4; 
+
+
 -- Things the user has to get done: a deadline and an estimate of how long the
 -- task takes. The agent schedules tasks by creating events for them.
 CREATE TABLE tasks (
@@ -50,10 +73,15 @@ CREATE TABLE tasks (
     status            VARCHAR(11)   NOT NULL DEFAULT 'todo',
     notes             VARCHAR(500)  NOT NULL DEFAULT '',
     created_at        TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    recurrence_id     INT	    NULL,
     PRIMARY KEY (task_id),
     KEY idx_tasks_user_deadline (user_id, deadline),
+    CONSTRAINT uq_task_occurrence
+	UNIQUE (recurrence_id, deadline),
     CONSTRAINT fk_tasks_user FOREIGN KEY (user_id)
         REFERENCES users (user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_tasks_recurrence FOREIGN KEY (recurrence_id)
+	REFERENCES recurring_tasks (recurrence_id) ON DELETE SET NULL,
     CONSTRAINT chk_tasks_priority CHECK (priority IN ('', 'low', 'medium', 'high')),
     CONSTRAINT chk_tasks_status   CHECK (status IN ('todo', 'in_progress', 'done')),
     CONSTRAINT chk_tasks_estimate CHECK (estimate_minutes IS NULL OR estimate_minutes > 0)
