@@ -134,6 +134,8 @@ public final class PlannerAgent {
                 sb.append("added task \"").append(out.getAsJsonObject("task").get("title").getAsString()).append("\"");
             } else if (out.has("free")) {
                 sb.append("found ").append(out.getAsJsonArray("free").size()).append(" free time slots");
+            } else if (out.has("recurrence_id") && out.has("tasks")){
+                sb.append("created ").append(out.getAsJsonArray("tasks").size()).append(" recurring tasks"); 
             } else if (out.has("tasks")) {
                 sb.append("found ").append(out.getAsJsonArray("tasks").size()).append(" tasks");
             } else {
@@ -195,6 +197,21 @@ public final class PlannerAgent {
               Link blocks to tasks with task_id.
             - If a tool returns success=false, read the error, fix the arguments and try again,
               or explain the problem to the student if you can't fix it.
+            - For recurring tasks, use create_tasks with frequency, deadline, and repeat_until.
+            - Supported frequencies are daily, weekly, biweekly, and monthly.
+            - The deadline is the first occurrence's deadline.
+            - The repeat_until date is inclusive.
+            - Biweekly means once every two weeks.
+            - If the user request recurrence without specifying an end date, ask for an
+              end date before creating the tasks.
+            - Do not invent an end date. 
+            - Do not create more than 366 occurrences in a series.
+            - Use one create_tasks call for an entire recurring series rather than
+              separate calls for every occurrence. 
+            - Each occurrence has its own task ID and completion status.
+            - Use the individual task IDs when scheduling calendar events.
+            - Do not confuse creating tasks with scheduling calendar events.
+            - Only report successful creatioon after the tool confirms success. 
             When you are finished, reply with a short plain-text summary of what you did.
             """.formatted(LocalDateTime.now().format(NOW_FORMAT));
     }
