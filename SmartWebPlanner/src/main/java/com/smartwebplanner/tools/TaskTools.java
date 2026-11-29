@@ -14,8 +14,6 @@ import java.time.LocalDateTime;
 import java.util.Set;
 
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Task data access: the get_tasks and create_tasks agent tools. */
@@ -24,8 +22,7 @@ public final class TaskTools {
     private static final Set<String> STATUS_FILTERS = Set.of("open", "todo", "in_progress", "done", "all");
     private static final String COLUMNS =
         "task_id, title, deadline, estimate_minutes, priority, status, notes, recurrence_id";
-    private static final Set<String> FREQUENCIES = Set.of("daily", "weekly", "biweekly", "monthly"); 
-    private static final int MAX_OCCURENCES = 366; 
+    
 
     private TaskTools() {}
 
@@ -70,7 +67,7 @@ public final class TaskTools {
         Integer estimate = args.optInt("estimate_minutes", 1, 6000);
         String priority = args.optEnum("priority", Args.PRIORITIES, "");
         String notes = args.optStr("notes", 500, "");
-        String frequency = args.optEnum("frequency", FREQUENCIES, null); 
+        String frequency = args.optEnum("frequency", Recurrence.FREQUENCIES, null);
         String repeatUntil = args.str("repeat_until"); 
         
         if (frequency != null){
@@ -128,35 +125,6 @@ public final class TaskTools {
         }
     }
     
-    private static List<LocalDateTime> generateDeadlines(
-            LocalDateTime firstDeadline, 
-            String frequency,
-            LocalDate repeatUntil) throws ToolError{
-        
-        List<LocalDateTime> deadlines = new ArrayList<>(); 
-        
-        for (int i = 0; ; i++){
-            LocalDateTime current = switch(frequency){
-                case "daily" -> firstDeadline.plusDays(i);
-                case "weekly" -> firstDeadline.plusWeeks(i);
-                case "biweekly" -> firstDeadline.plusWeeks(2L * i); 
-                case "monthly" -> firstDeadline.plusMonths(i);
-                default -> throw ToolError.badRequest("Invalid recurrence frequency.");
-            };
-            
-            if (current.toLocalDate().isAfter(repeatUntil)){
-                break;
-            }
-            
-            if (deadlines.size() >= MAX_OCCURENCES){
-                throw ToolError.badRequest("A recurring task cannot exceed " + MAX_OCCURENCES + " occurences.");
-            }
-            
-            deadlines.add(current); 
-        }
-        
-        return deadlines;
-    }
     
     private static JsonObject createRecurringTask(
             int userId,
@@ -169,27 +137,9 @@ public final class TaskTools {
             String repeatUntilValue) throws ToolError{
         
         // Validate recurrence parameters
-        if (deadline == null){
-            throw ToolError.badRequest("Recurring tasks require a deadline.");
-        }
+        LocalDate repeatUntil = Recurrence.parseEndDate(deadline, repeatUntilValue);
         
-        if (repeatUntilValue == null){
-            throw ToolError.badRequest("Recurring tasks require a repeat_until date.");
-        }
-        
-        LocalDate repeatUntil;
-        
-        try{
-            repeatUntil = LocalDate.parse(repeatUntilValue);
-        } catch (DateTimeParseException e) {
-            throw ToolError.badRequest("repeat_untill must use YYYY-MM-DD format.");
-        }
-        
-        if (repeatUntil.isBefore(deadline.toLocalDate())){
-            throw ToolError.badRequest("repeat_until cannot be before the first deadline.");
-        }
-        
-        List<LocalDateTime> deadlines = generateDeadlines(deadline, frequency, repeatUntil);
+        List<LocalDateTime> deadlines = Recurrence.generate(deadline, frequency, repeatUntil);
         
         String recurrenceSql = 
                 "INSERT INTO recurring_tasks "

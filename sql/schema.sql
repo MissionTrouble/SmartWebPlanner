@@ -9,6 +9,7 @@ SET NAMES utf8mb4;
 
 DROP TABLE IF EXISTS agent_log;
 DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS recurring_events;
 DROP TABLE IF EXISTS tasks;
 DROP TABLE IF EXISTS recurring_tasks;
 DROP TABLE IF EXISTS categories;
@@ -53,7 +54,7 @@ CREATE TABLE recurring_tasks (
 	FOREIGN KEY (user_id)
 	REFERENCES users (user_id) ON DELETE CASCADE,
     CONSTRAINT chk_recurrence_frequency
-	CHECK (fréquence IN (
+	CHECK (frequency IN (
 	    'daily', 'weekly', 'biweekly', 'monthly'
 	)),
     CONSTRAINT chk_recurrence_dates
@@ -87,6 +88,43 @@ CREATE TABLE tasks (
     CONSTRAINT chk_tasks_estimate CHECK (estimate_minutes IS NULL OR estimate_minutes > 0)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
+
+CREATE TABLE recurring_events (
+    recurrence_id INT NOT NULL AUTO_INCREMENT,
+    user_id INT NOT NULL,
+    frequency VARCHAR(10) NOT NULL,
+    first_start DATETIME NOT NULL,
+    repeat_until DATE NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (recurrence_id),
+
+    CONSTRAINT fk_recurring_events_user
+        FOREIGN KEY (user_id)
+        REFERENCES users (user_id) ON DELETE CASCADE,
+
+    CONSTRAINT chk_event_recurrence_frequency
+        CHECK (frequency IN (
+            'daily', 'weekly', 'biweekly', 'monthly'
+        )),
+
+    CONSTRAINT chk_event_recurrence_dates
+        CHECK (repeat_until >= DATE(first_start))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+
+ALTER TABLE events
+    ADD COLUMN recurrence_id INT NULL,
+
+    ADD CONSTRAINT fk_events_recurrence
+        FOREIGN KEY (recurrence_id)
+        REFERENCES recurring_events (recurrence_id)
+        ON DELETE SET NULL,
+
+    ADD CONSTRAINT uq_event_occurrence
+        UNIQUE (recurrence_id, start_time);
+
+
+
 -- Time blocks on the weekly calendar. Matches the frontend event shape
 -- (title, type, start, end, priority, notes, locked). task_id links a block
 -- to the task it was scheduled for, if any.
@@ -101,6 +139,7 @@ CREATE TABLE events (
     priority     VARCHAR(6)    NOT NULL DEFAULT '',
     notes        VARCHAR(500)  NOT NULL DEFAULT '',
     locked       BOOLEAN       NOT NULL DEFAULT FALSE,
+    recurrence_id	INT    NULL,
     PRIMARY KEY (event_id),
     -- The calendar asks for "this user's events in this week".
     KEY idx_events_user_start (user_id, start_time),
@@ -114,6 +153,12 @@ CREATE TABLE events (
         REFERENCES categories (category_id) ON DELETE CASCADE,
     CONSTRAINT fk_events_task FOREIGN KEY (task_id)
         REFERENCES tasks (task_id) ON DELETE SET NULL,
+    CONSTRAINT fk_events_recurrence
+	FOREIGN KEY (recurrence_id)
+	REFERENCES recurring_events (recurrence_id)
+	ON DELETE SET NULL,
+    CONSTRAINT uq_event_occurrence
+	UNIQUE (recurrence_id, start_time),
     CONSTRAINT chk_events_times    CHECK (end_time > start_time),
     CONSTRAINT chk_events_priority CHECK (priority IN ('', 'low', 'medium', 'high'))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
