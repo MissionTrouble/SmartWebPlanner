@@ -1,0 +1,36 @@
+
+#task-form label {
+    display: flex; 
+    flex-direction: column; 
+    gap: 0.25rem; 
+    margin-bottom: 0.75rem; 
+}
+
+#task-form input,
+#task-form select, 
+#task-form textarea {
+    width: 100%; 
+    box-sizing: border-box;
+}
+
+#task-recurrence-fields {
+    border-left: 2px solid var(--accent); 
+    padding-left: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+#task-recurrence-preview {
+    font-size: 0.85rem;
+    color: var(--text-soft);
+}
+
+#task-success {
+    font-size: 0.9rem;
+    font-weight: bold;
+    color: var(--text);
+}
+
+#task-dialog [hidden] {
+    display: none !important;
+}
+

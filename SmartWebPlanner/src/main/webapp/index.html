@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="css/dialogs/event-dialog.css">
   <link rel="stylesheet" href="css/dialogs/category-dialog.css">
   <link rel="stylesheet" href="css/dialogs/agent-dialog.css">
+  <link rel="stylesheet" href="css/dialogs/task-dialog.css"> 
 </head>
 <body>
   <header class="topbar">
@@ -40,6 +41,7 @@
         <button id="next-week" class="tab" aria-label="Next week">next &rsaquo;</button>
       </nav>
       <button id="agent-btn" class="tab">ask ai</button>
+      <button id="new-task-btn" class="stamp">+ add task</button> 
       <button id="new-event-btn" class="stamp">+ add entry</button>
       <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"></button>
     </div>
@@ -129,6 +131,73 @@
     </form>
   </dialog>
 
+  <!-- Task creation dialog -->
+  <dialog id="task-dialog"> 
+      <form id="task-form" method="dialog">
+          <h3>New task</h3> 
+          
+          <label>Title
+              <input type="text" id="task-title"
+                     required maxlength="100"> 
+          </label>
+          
+          <label>Deadline
+              <input type="datetime-local" id="task-deadline">
+          </label>
+          
+          <label>Estimated minutes
+              <input type="number" id="task-estimate"
+                     min="1" max="6000" step="1">
+          </label>
+          
+          <label>Priority
+              <select id="task-priority"> 
+                  <option value="">None</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+              </select>
+          </label>
+          
+          <label>Repeat
+              <select id="task-frequency">
+                  <option value="">Does not repeat</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Biweekly</option>
+                  <option value="monthly">Monthly</option>
+              </select>
+          </label>
+          
+          <div id="task-recurrence-fields" hidden>
+              <label>Repeat until
+                  <input type="date" id="task-repeat-until" disabled> 
+              </label>
+              
+              <p id="task-recurrence-preview"></p>
+          </div>
+          
+          <label>Notes
+              <textarea id="task-notes"
+                        rows ="2" maxlength="500"></textarea>
+          </label>
+          
+          <p id="task-error" class="form-error"
+             role="alert" hidden></p>
+          
+          <p id="task-success" role="status" hidden></p>
+          
+          <div class="dialog-actions">
+              <span class="spacer"></span>
+              <button type="button" id="task-cancel-btn"
+                      class="tab">Close</button>
+              <button type="submit" id="task-save-btn"
+                      class="stamp">Save</button>
+          </div>
+      </form>
+  </dialog> 
+  
+  
   <!-- Category manager dialog -->
   <dialog id="category-dialog">
     <form id="category-form" method="dialog">

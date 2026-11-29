@@ -7,7 +7,7 @@ package com.smartwebplanner.agent;
 import com.google.gson.JsonObject;
 /**
  *
- * @author danielmarmolejo
+ * 
  */
 public class GeminiToolTest {
     public static void main(String[] args){

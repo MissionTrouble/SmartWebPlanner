@@ -99,6 +99,7 @@ export function createAgentDialog() {
     if (out.event) return `— added “${out.event.title}” ${out.event.start.replace("T", " ")}–${out.event.end.slice(11)}`;
     if (out.task) return `— added task “${out.task.title}”`;
     if (Array.isArray(out.free)) return `— ${out.free.length} free slots, ${out.busy.length} busy`;
+    if (out.recurrence_id !== null && Array.isArray(out.tasks)) return `- created ${out.tasks.length} recurring tasks`;
     if (typeof out.count === "number") return `— found ${out.count}`;
     return "";
   }
