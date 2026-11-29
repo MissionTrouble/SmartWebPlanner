@@ -33,12 +33,13 @@ function fromServer(e) {
     priority: e.priority ?? "",
     notes: e.notes ?? "",
     locked: !!e.locked,
+    recurrenceId: e.recurrence_id ?? null,
   };
 }
 
 /** UI event -> request body. The calendar lets entries overlap. */
 function toServer(e) {
-  return {
+  const body = {
     id: e.id,
     title: e.title,
     category_id: e.type,
@@ -49,6 +50,13 @@ function toServer(e) {
     locked: !!e.locked,
     allow_overlap: true,
   };
+  
+  if (!e.id && e.frequency){
+      body.frequency = e.frequency; 
+      body.repeat_until = e.repeatUntil;
+  }
+  
+  return body; 
 }
 
 class EventStoreImpl extends Emitter {

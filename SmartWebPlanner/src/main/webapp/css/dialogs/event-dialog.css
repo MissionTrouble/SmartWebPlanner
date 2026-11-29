@@ -45,3 +45,20 @@
   flex: 1;
 }
 #event-form textarea { resize: vertical; }
+
+#f-recurrence-fields {
+    border-left: 2px solid var(--accent);
+    padding-left: 0.75rem;
+    margin-bottom: 0.8rem;
+}
+
+#f-recurrence-preview {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    color: var(--text-soft);
+}
+
+#f-recurrence-section[hidden],
+#f-recurrence-fields[hidden] {
+    display: none !important;
+}

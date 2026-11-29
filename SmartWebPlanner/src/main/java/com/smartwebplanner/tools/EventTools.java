@@ -26,7 +26,7 @@ public final class EventTools {
 
     private static final String SELECT_EVENTS =
         "SELECT e.event_id, e.title, e.start_time, e.end_time, e.priority, e.notes, e.locked, "
-            + "e.task_id, e.category_id, c.name AS category, c.color "
+            + "e.task_id, e.category_id, e.recurrence_id, c.name AS category, c.color "
             + "FROM events e JOIN categories c ON c.category_id = e.category_id ";
 
     private EventTools() {}
@@ -155,7 +155,7 @@ public final class EventTools {
         LocalDateTime start = args.requiredTime("start");
         LocalDateTime end = args.requiredTime("end");
         if (!end.isAfter(start)) throw ToolError.badRequest("end must be after start.");
-        if (Duration.between(start, end).toHours() > 24) {
+        if (Duration.between(start, end).compareTo(Duration.ofHours(24)) > 0) {
             throw ToolError.badRequest("An event can be at most 24 hours long.");
         }
         Integer categoryId = args.optInt("category_id", 1, Integer.MAX_VALUE);
@@ -165,12 +165,31 @@ public final class EventTools {
         String notes = args.optStr("notes", 500, "");
         boolean locked = args.optBool("locked");
         boolean allowOverlap = args.optBool("allow_overlap");
+        
+        String frequency = args.optEnum("frequency", Recurrence.FREQUENCIES, null);
+        String repeatUntilValue = args.str("repeat_until");
+        LocalDate repeatUntil = null;
+        List<LocalDateTime> occurrences;
+        
+        if(frequency != null){
+            repeatUntil = Recurrence.parseEndDate(start, repeatUntilValue);
+            occurrences = Recurrence.generate(start, frequency, repeatUntil);
+        } else {
+            if (repeatUntilValue != null){
+                throw ToolError.badRequest("repeat_until requires a recurrence frequency");
+            }
+            
+            occurrences = List.of(start);
+        }
+        
+        Duration duration = Duration.between(start, end); 
 
         Connection c = null;
         PreparedStatement ps = null;
         ResultSet rs = null;
         try {
             c = Db.connect();
+            c.setAutoCommit(false);
 
             // 1. The category must belong to this user.
             if (categoryId != null) {
@@ -199,14 +218,49 @@ public final class EventTools {
                 Db.close(rs, ps);
             }
 
-            // 3. Conflict check: any existing event that overlaps [start, end).
-            if (!allowOverlap) {
+            
+            // 3. Create recurrence rule, if applicable
+            Integer recurrenceId = null; 
+            
+            if (frequency != null){
+                ps = c.prepareStatement(
+                    "INSERT INTO recurring_events "
+                    + "(user_id, frequency, first_start, repeat_until)"
+                    + "VALUES (?, ?, ?, ?)", 
+                    Statement.RETURN_GENERATED_KEYS); 
+                
+                ps.setInt(1, userId);
+                ps.setString(2, frequency);
+                ps.setObject(3, start);
+                ps.setObject(4, repeatUntil);
+                
+                ps.executeUpdate(); 
+                
+                rs = ps.getGeneratedKeys();
+                
+                if (!rs.next()){
+                    throw new SQLException("No recurrence ID returned.");
+                }
+                
+                recurrenceId = rs.getInt(1);
+                
+                Db.close(rs, ps);
+            }
+            
+            // 4. Create every occurrence
+            JsonArray createdEvents = new JsonArray();
+            
+            for (LocalDateTime occurrenceStart : occurrences){
+                LocalDateTime occurrenceEnd = occurrenceStart.plus(duration);
+                
+                // Conflict check: any existing event that overlaps, unless allowed
+                if (!allowOverlap) {
                 ps = c.prepareStatement(
                     "SELECT title, start_time, end_time FROM events "
                         + "WHERE user_id = ? AND start_time < ? AND end_time > ? ORDER BY start_time");
                 ps.setInt(1, userId);
-                ps.setObject(2, end);
-                ps.setObject(3, start);
+                ps.setObject(2, occurrenceEnd);
+                ps.setObject(3, occurrenceStart);
                 rs = ps.executeQuery();
                 List<String> conflicts = new ArrayList<>();
                 while (rs.next()) {
@@ -217,41 +271,75 @@ public final class EventTools {
                 Db.close(rs, ps);
                 if (!conflicts.isEmpty()) {
                     throw new ToolError(409, "Time conflict with: " + String.join("; ", conflicts) + ".");
+                    }
+                }
+                
+                // 4. Insert.
+                ps = c.prepareStatement(
+                    "INSERT INTO events (user_id, category_id, task_id, title, start_time, end_time, "
+                        + "priority, notes, locked, recurrence_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+                ps.setInt(1, userId);
+                ps.setInt(2, resolvedCategory);
+                if (taskId == null) ps.setNull(3, Types.INTEGER); else ps.setInt(3, taskId);
+                ps.setString(4, title);
+                ps.setObject(5, occurrenceStart);
+                ps.setObject(6, occurrenceEnd);
+                ps.setString(7, priority);
+                ps.setString(8, notes);
+                ps.setBoolean(9, locked);
+                if (recurrenceId == null) ps.setNull(10, Types.INTEGER); else ps.setInt(10, recurrenceId);
+                ps.executeUpdate();
+                rs = ps.getGeneratedKeys();
+                if (!rs.next()) throw new SQLException("No id returned for new event");
+                int eventId = rs.getInt(1);
+                Db.close(rs, ps);
+
+                ps = c.prepareStatement(SELECT_EVENTS + "WHERE e.event_id = ?");
+                ps.setInt(1, eventId);
+                rs = ps.executeQuery();
+                if (!rs.next()) throw new SQLException("Could not retrieve created event.");
+                createdEvents.add(toJson(rs));
+                Db.close(rs, ps);
+            }
+            
+            // 5. Build response
+            JsonObject out = ToolResult.success();
+            out.add("event", createdEvents.get(0));
+            
+            if (frequency != null){
+                out.addProperty("recurrence_id", recurrenceId);
+                out.addProperty("frequency", frequency);
+                out.addProperty("repeat_until", repeatUntil.toString());
+                out.addProperty("count", createdEvents.size());
+                out.add("events", createdEvents);
+            }
+            
+            c.commit();
+            return out;           
+        } catch (SQLException | ToolError | RuntimeException e) {
+            if (c != null){
+                try{
+                    c.rollback();
+                } catch (SQLException rollbackError){
+                    e.addSuppressed(rollbackError);
                 }
             }
-
-            // 4. Insert.
-            ps = c.prepareStatement(
-                "INSERT INTO events (user_id, category_id, task_id, title, start_time, end_time, "
-                    + "priority, notes, locked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                Statement.RETURN_GENERATED_KEYS);
-            ps.setInt(1, userId);
-            ps.setInt(2, resolvedCategory);
-            if (taskId == null) ps.setNull(3, Types.INTEGER); else ps.setInt(3, taskId);
-            ps.setString(4, title);
-            ps.setObject(5, start);
-            ps.setObject(6, end);
-            ps.setString(7, priority);
-            ps.setString(8, notes);
-            ps.setBoolean(9, locked);
-            ps.executeUpdate();
-            rs = ps.getGeneratedKeys();
-            if (!rs.next()) throw new SQLException("No id returned for new event");
-            int eventId = rs.getInt(1);
-            Db.close(rs, ps);
-
-            ps = c.prepareStatement(SELECT_EVENTS + "WHERE e.event_id = ?");
-            ps.setInt(1, eventId);
-            rs = ps.executeQuery();
-            rs.next();
-            JsonObject out = ToolResult.success();
-            out.add("event", toJson(rs));
-            return out;
-        } catch (SQLException e) {
-            throw ToolError.database(e);
+            
+            if (e instanceof SQLException sqlError){
+                throw ToolError.database(sqlError); 
+            }
+            
+            if (e instanceof ToolError toolError){
+                throw toolError;
+            }
+            
+            throw (RuntimeException) e;
         } finally {
             Db.close(rs, ps, c);
         }
+        
+       
     }
 
     /**
@@ -381,6 +469,8 @@ public final class EventTools {
         e.addProperty("locked", rs.getBoolean("locked"));
         int taskId = rs.getInt("task_id");
         e.addProperty("task_id", rs.wasNull() ? null : taskId);
+        int recurrenceID = rs.getInt("recurrence_id");
+        e.addProperty("recurrence_id", rs.wasNull() ? null : recurrenceID);
         return e;
     }
 }

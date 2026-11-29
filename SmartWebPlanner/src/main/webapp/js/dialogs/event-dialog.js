@@ -18,7 +18,12 @@ export function createEventDialog() {
     priority: document.getElementById("f-priority"),
     notes: document.getElementById("f-notes"),
     locked: document.getElementById("f-locked"),
+    frequency: document.getElementById("f-frequency"),
+    repeatUntil: document.getElementById("f-repeat-until"),
   };
+  const recurrenceSection = document.getElementById("f-recurrence-section");
+  const recurrenceFields = document.getElementById("f-recurrence-fields");
+  const recurrencePreview = document.getElementById("f-recurrence-preview");
   const dialogTitle = document.getElementById("dialog-title");
   const deleteBtn = document.getElementById("delete-btn");
   const formError = document.getElementById("form-error");
@@ -28,6 +33,38 @@ export function createEventDialog() {
   f.notes.maxLength = EVENT_NOTES_MAX;
 
   let editingId = null;
+  
+  function updateRecurrenceFields(){
+      const recurring = !editingId && f.frequency.value !== "";
+      
+      recurrenceFields.hidden = !recurring;
+      f.repeatUntil.disabled = !recurring;
+      f.repeatUntil.required = recurring;
+      f.repeatUntil.min = f.date.value;
+      
+      if (!recurring){
+          f.repeatUntil.value = "";
+          recurrencePreview.textContent = "";
+          return;
+      }
+      
+      if (!f.repeatUntil.value){
+          recurrencePreview.textContent = "Select an end date for this series.";
+          return;
+      }
+      
+      if (f.repeatUntil.value < f.date.value){
+          recurrencePreview.textContent = "The end date cannot precede the first date.";
+          return;
+      }
+      
+      recurrencePreview.textContent = "Entries will repeat until the selected date.";
+      
+  }
+  
+  f.frequency.addEventListener("change", updateRecurrenceFields);
+  f.date.addEventListener("input", updateRecurrenceFields);
+  f.repeatUntil.addEventListener("input", updateRecurrenceFields);
 
   function setLocked(locked) {
     f.locked.setAttribute("aria-pressed", String(locked));
@@ -62,6 +99,13 @@ export function createEventDialog() {
     f.priority.value = ev?.priority ?? "";
     f.notes.value = ev?.notes ?? "";
     setLocked(ev?.locked ?? false);
+    recurrenceSection.hidden = !!editingId;
+    f.frequency.disabled = !!editingId;
+    
+    f.frequency.value = "";
+    f.repeatUntil.value = "";
+    
+    updateRecurrenceFields();
 
     dialog.showModal();
     f.title.focus();
@@ -97,6 +141,8 @@ export function createEventDialog() {
           priority: f.priority.value,
           notes: f.notes.value.trim(),
           locked: isLocked(),
+          frequency: !editingId ? f.frequency.value : "",
+          repeatUntil: !editingId ? f.repeatUntil.value : ""
         });
       } catch (err) {
         return showError(userMessage(err, "save this entry"));

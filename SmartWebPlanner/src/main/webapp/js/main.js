@@ -11,7 +11,7 @@ import { createEventDialog } from "./dialogs/event-dialog.js";
 import { createCategoryDialog } from "./dialogs/category-dialog.js";
 import { initThemeToggle } from "./theme.js";
 import { createAgentDialog } from "./dialogs/agent-dialog.js";
-import { createTaskDialog } from "./dialogs/task-dialog.js"; 
+
 
 initThemeToggle();
 
@@ -19,7 +19,6 @@ await CategoryStore.load();
 
 const eventDialog = createEventDialog();
 const categoryDialog = createCategoryDialog();
-const taskDialog = createTaskDialog(); 
 createLegend();
 createWeekView({
   onSelectSlot: eventDialog.open,
@@ -34,7 +33,6 @@ document.getElementById("today-btn").addEventListener("click", () => viewState.s
 document.getElementById("new-event-btn").addEventListener("click", () => eventDialog.open(null));
 document.getElementById("edit-categories-btn").addEventListener("click", categoryDialog.open);
 document.getElementById("agent-btn").addEventListener("click", createAgentDialog().open);
-document.getElementById("new-task-btn").addEventListener("click", taskDialog.open);
 
 /* ---------- Keyboard shortcuts ---------- */
 
