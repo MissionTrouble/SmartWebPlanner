@@ -12,6 +12,7 @@ import { createCategoryDialog } from "./dialogs/category-dialog.js";
 import { initThemeToggle } from "./theme.js";
 import { createAgentDialog } from "./dialogs/agent-dialog.js";
 
+
 initThemeToggle();
 
 await CategoryStore.load();

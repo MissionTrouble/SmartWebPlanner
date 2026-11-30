@@ -113,6 +113,26 @@
           <option value="high">High</option>
         </select>
       </label>
+        
+        <div id="f-recurrence-section">
+            <label>Repeat
+                <select id="f-frequency">
+                    <option value="">Does not repeat</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="biweekly">Biweekly</option>
+                    <option value="monthly">Monthly</option>
+                </select>
+            </label>
+            
+            <div id="f-recurrence-fields" hidden>
+                <label>Repeat until
+                    <input type="date" id="f-repeat-until" disabled> 
+                </label>
+                
+                <p id="f-recurrence-preview"></p>
+            </div>
+        </div>
 
       <label>Notes
         <textarea id="f-notes" rows="2" maxlength="500"></textarea>
@@ -129,6 +149,8 @@
     </form>
   </dialog>
 
+  
+  
   <!-- Category manager dialog -->
   <dialog id="category-dialog">
     <form id="category-form" method="dialog">

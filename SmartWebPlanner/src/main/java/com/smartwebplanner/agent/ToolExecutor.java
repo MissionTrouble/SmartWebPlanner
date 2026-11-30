@@ -20,7 +20,6 @@ import com.smartwebplanner.tools.ToolResult;
  * database. Every execution is written to agent_log, whether the call came
  * from the agent or from a REST endpoint.
  *
- * @author danielmarmolejo
  */
 public class ToolExecutor {
 
@@ -36,14 +35,22 @@ public class ToolExecutor {
 
     public static final Tool CREATE_TASKS = new Tool(
         "create_tasks",
-        "Create one task in the student's task list. If the student didn't say how long it "
-            + "takes, estimate estimate_minutes yourself.",
+        "Create one task or a recurring series of tasks "
+            + "in the student's task list. If the student didn't say how long it "
+            + "takes, estimate estimate_minutes yourself. "
+            + "For recurring tasks, provide a deadline, frequency, "
+            + "and repeat_until date.",
         new Tool.Schema()
             .prop("title", "string", "Short task name, at most 100 characters.")
-            .prop("deadline", "string", "When it is due, local time, format YYYY-MM-DDTHH:MM. Optional.")
+            .prop("deadline", "string", "When it is due, local time, format YYYY-MM-DDTHH:MM. Optional."
+            + "For recurring tasks, this is the first deadline and is required.")
             .prop("estimate_minutes", "integer", "Estimated minutes needed to finish the task (1-6000).")
             .enumProp("priority", "Task priority.", "low", "medium", "high")
             .prop("notes", "string", "Optional notes, at most 500 characters.")
+            .enumProp("frequency", "Optional recurrence frequency. Omit for ordinary tasks.",
+                    "daily", "weekly", "biweekly", "monthly")
+            .prop("repeat_until", "string", "Inclusive recurrence end date in YYYY-MM-DD format. "
+            + "Required when frequency is provided. Maximum 366 occurrences.")
             .required("title")
             .build(),
         TaskTools::createTask);

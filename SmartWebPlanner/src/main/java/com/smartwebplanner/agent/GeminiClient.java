@@ -17,7 +17,7 @@ import java.time.Duration;
 
 /**
  *
- * @author danielmarmolejo
+ * 
  */
 public class GeminiClient {
     

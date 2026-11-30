@@ -6,7 +6,7 @@ package com.smartwebplanner.agent;
 
 /**
  *
- * @author danielmarmolejo
+ * 
  */
 public class GeminiTest {
     
