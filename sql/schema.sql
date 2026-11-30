@@ -48,7 +48,7 @@ CREATE TABLE recurring_tasks (
     frequency		VARCHAR(10)	NOT NULL,
     first_deadline	DATETIME	NOT NULL,
     repeat_until	DATE		NOT NULL,
-    created_at		IMESTAMP	NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at		TIMESTAMP	NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (recurrence_id),
     CONSTRAINT fk_recurring_tasks_user
 	FOREIGN KEY (user_id)
@@ -111,19 +111,6 @@ CREATE TABLE recurring_events (
     CONSTRAINT chk_event_recurrence_dates
         CHECK (repeat_until >= DATE(first_start))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
-
-ALTER TABLE events
-    ADD COLUMN recurrence_id INT NULL,
-
-    ADD CONSTRAINT fk_events_recurrence
-        FOREIGN KEY (recurrence_id)
-        REFERENCES recurring_events (recurrence_id)
-        ON DELETE SET NULL,
-
-    ADD CONSTRAINT uq_event_occurrence
-        UNIQUE (recurrence_id, start_time);
-
-
 
 -- Time blocks on the weekly calendar. Matches the frontend event shape
 -- (title, type, start, end, priority, notes, locked). task_id links a block

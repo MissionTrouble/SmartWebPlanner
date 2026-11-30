@@ -52,10 +52,13 @@ function toServer(e) {
   };
   
   if (!e.id && e.frequency){
-      body.frequency = e.frequency; 
+      body.frequency = e.frequency;
       body.repeat_until = e.repeatUntil;
   }
-  
+
+  // Editing a recurring entry: apply the change to every occurrence.
+  if (e.id && e.applyToSeries) body.apply_to_series = true;
+
   return body; 
 }
 
@@ -74,8 +77,11 @@ class EventStoreImpl extends Emitter {
     return fromServer(data.event);
   }
 
-  async remove(id) {
-    await api(`events?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  /** Delete one entry, or with { series: true } every entry in its recurring series. */
+  async remove(id, { series = false } = {}) {
+    const query = new URLSearchParams({ id });
+    if (series) query.set("series", "true");
+    await api(`events?${query}`, { method: "DELETE" });
     this.emit("change");
   }
 

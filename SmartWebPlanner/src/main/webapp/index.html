@@ -42,6 +42,7 @@
       <button id="agent-btn" class="tab">ask ai</button>
       <button id="new-event-btn" class="stamp">+ add entry</button>
       <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"></button>
+      <button id="logout-btn" class="tab">log out</button>
     </div>
   </header>
 
@@ -133,6 +134,12 @@
                 <p id="f-recurrence-preview"></p>
             </div>
         </div>
+
+      <!-- Shown when editing an entry that belongs to a recurring series -->
+      <label id="f-series-scope" class="series-scope" hidden>
+        <input type="checkbox" id="f-apply-series" checked>
+        Apply to every entry in this series
+      </label>
 
       <label>Notes
         <textarea id="f-notes" rows="2" maxlength="500"></textarea>

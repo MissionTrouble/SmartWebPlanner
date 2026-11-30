@@ -11,9 +11,28 @@ import { createEventDialog } from "./dialogs/event-dialog.js";
 import { createCategoryDialog } from "./dialogs/category-dialog.js";
 import { initThemeToggle } from "./theme.js";
 import { createAgentDialog } from "./dialogs/agent-dialog.js";
+import { api } from "./util/api.js";
 
 
 initThemeToggle();
+
+/* ---------- Session ---------- */
+// Wired before anything that loads data, so logging out works even if loading fails.
+
+const logoutBtn = document.getElementById("logout-btn");
+api("session")
+  .then(data => { if (data.user) logoutBtn.title = `Logged in as ${data.user.username}`; })
+  .catch(() => {}); // tooltip only; nothing to show if it fails
+
+logoutBtn.addEventListener("click", async () => {
+  logoutBtn.disabled = true;
+  try {
+    await api("logout", { method: "POST" });
+  } catch (err) {
+    console.error(err); // go to the login page anyway
+  }
+  location.href = "login.html";
+});
 
 await CategoryStore.load();
 

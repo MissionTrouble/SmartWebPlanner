@@ -58,6 +58,15 @@
     color: var(--text-soft);
 }
 
+/* checkbox beside its text, not stacked like the other labels */
+#event-form label.series-scope {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text);
+}
+
+#f-series-scope[hidden],
 #f-recurrence-section[hidden],
 #f-recurrence-fields[hidden] {
     display: none !important;

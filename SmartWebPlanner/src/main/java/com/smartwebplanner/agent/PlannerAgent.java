@@ -24,7 +24,7 @@ import java.util.Locale;
 public final class PlannerAgent {
 
     /** Upper bound on plan/act/observe rounds for one goal. */
-    static final int MAX_ROUNDS = 6;
+    static final int MAX_ROUNDS = 14;
 
     private static final DateTimeFormatter NOW_FORMAT =
         DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd'T'HH:mm", Locale.US);
@@ -123,13 +123,26 @@ public final class PlannerAgent {
             JsonObject step = el.getAsJsonObject();
             JsonObject out = step.getAsJsonObject("output");
             sb.append("\n• ").append(step.get("tool").getAsString()).append(": ");
-            if (!step.get("success").getAsBoolean()) {
+            if (out.has("pending")) {
+                sb.append("waiting for your confirmation (").append(out.get("description").getAsString()).append(")");
+            } else if (!step.get("success").getAsBoolean()) {
                 sb.append("failed (").append(out.has("error") ? out.get("error").getAsString() : "error").append(")");
+            } else if (out.has("event") && out.has("events")) {
+                sb.append("added \"").append(out.getAsJsonObject("event").get("title").getAsString()).append("\" ")
+                    .append(out.get("frequency").getAsString()).append(", ")
+                    .append(out.getAsJsonArray("events").size()).append(" entries until ")
+                    .append(out.get("repeat_until").getAsString());
             } else if (out.has("event")) {
                 JsonObject ev = out.getAsJsonObject("event");
                 sb.append("added \"").append(ev.get("title").getAsString()).append("\" ")
                     .append(ev.get("start").getAsString().replace('T', ' ')).append("–")
                     .append(ev.get("end").getAsString().substring(11));
+            } else if (out.has("deleted")) {
+                sb.append("deleted ").append(out.get("deleted").getAsInt()).append(" item(s)");
+            } else if (out.has("event") && out.has("previous")) {
+                sb.append("updated \"").append(out.getAsJsonObject("event").get("title").getAsString()).append("\"");
+            } else if (out.has("task") && out.has("previous")) {
+                sb.append("updated task \"").append(out.getAsJsonObject("task").get("title").getAsString()).append("\"");
             } else if (out.has("task")) {
                 sb.append("added task \"").append(out.getAsJsonObject("task").get("title").getAsString()).append("\"");
             } else if (out.has("free")) {
@@ -138,6 +151,10 @@ public final class PlannerAgent {
                 sb.append("created ").append(out.getAsJsonArray("tasks").size()).append(" recurring tasks"); 
             } else if (out.has("tasks")) {
                 sb.append("found ").append(out.getAsJsonArray("tasks").size()).append(" tasks");
+            } else if (out.has("events")) {
+                sb.append("found ").append(out.getAsJsonArray("events").size()).append(" calendar entries");
+            } else if (out.has("categories")) {
+                sb.append("found ").append(out.getAsJsonArray("categories").size()).append(" categories");
             } else {
                 sb.append("done");
             }
@@ -196,8 +213,32 @@ public final class PlannerAgent {
             - Schedule work blocks with create_event inside free slots, before the task's deadline.
               Link blocks to tasks with task_id.
             - If a tool returns success=false, read the error, fix the arguments and try again,
-              or explain the problem to the student if you can't fix it.
-            - For recurring tasks, use create_tasks with frequency, deadline, and repeat_until.
+              or explain the problem to the student if you can't fix it. If the same tool keeps
+              failing with the same error (e.g. "Database error"), stop retrying it and tell the student.
+            - Tasks are to-dos with a deadline (homework, projects, exams to study for).
+              Events are blocks of time on the calendar. Classes, lectures, labs and work shifts
+              are events: create them with create_event and category "Class" (or "Work"),
+              even if the student calls them tasks.
+            - For a class that repeats, use one create_event call with frequency "weekly",
+              days listing every weekday it meets (e.g. "mon,wed,fri"), and repeat_until.
+              Never make separate calls per weekday or per occurrence.
+              Check the step result: the entry count should match the number of meetings.
+            - "Next week" means the Monday-to-Sunday week after the current one.
+            - To change something that already exists, find its id first (get_events for calendar
+              entries, get_tasks for tasks), then call update_event or update_task with only the
+              fields that change. Never create a duplicate instead of updating.
+            - When the student says they finished a task, set its status to "done" with update_task.
+            - Use get_categories when you need to know which categories exist.
+            - Locked entries are fixed commitments: never move them unless the student asked to
+              move that specific entry.
+            - Only delete (delete_event, delete_task) when the student asked to remove something.
+              Finished work is marked done, not deleted. To replace entries (e.g. redo a class
+              schedule), delete the old ones and then create the new ones once they're confirmed.
+            - Some actions are irreversible (every delete, and changing a whole recurring series). Those tools return
+              pending=true instead of doing it: the student must press Confirm in the app. Do not
+              call the tool again and do not say it is done; tell the student what will change and
+              that it is waiting for their confirmation.
+            - For recurring tasks (e.g. a weekly assignment), use create_tasks with frequency, deadline, and repeat_until.
             - Supported frequencies are daily, weekly, biweekly, and monthly.
             - The deadline is the first occurrence's deadline.
             - The repeat_until date is inclusive.
@@ -211,8 +252,10 @@ public final class PlannerAgent {
             - Each occurrence has its own task ID and completion status.
             - Use the individual task IDs when scheduling calendar events.
             - Do not confuse creating tasks with scheduling calendar events.
-            - Only report successful creatioon after the tool confirms success. 
+            - Only report successful creation after the tool confirms success.
             When you are finished, reply with a short plain-text summary of what you did.
+            The summary must match the tool results exactly: give the real dates that were
+            created, and say plainly which requests failed or were not done.
             """.formatted(LocalDateTime.now().format(NOW_FORMAT));
     }
 }

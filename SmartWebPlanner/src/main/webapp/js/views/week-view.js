@@ -143,13 +143,13 @@ export function createWeekView({ onSelectSlot, onSelectEvent }) {
     let events;
     try {
       events = await EventStore.list(weekStart, addDays(weekStart, DAY_COUNT));
+      if (token !== renderToken) return;
+      clearError("load");
     } catch (err) {
       if (token !== renderToken) return;
       showError("load", userMessage(err, "load entries for this week"));
-      return;
+      events = []; // still draw the week header and an empty grid
     }
-    if (token !== renderToken) return;
-    clearError("load");
     renderHeader(weekStart);
     renderColumns(weekStart);
     renderEvents(weekStart, events);

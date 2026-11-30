@@ -5,14 +5,36 @@ import com.google.gson.JsonObject;
 
 /**
  * One agent tool: a name and description the LLM sees, a JSON schema for its
- * arguments, and the code that runs it for a logged-in user.
+ * arguments, the code that runs it for a logged-in user, and (optionally) a
+ * check for calls that are irreversible and so need the user's confirmation.
  */
-public record Tool(String name, String description, JsonObject parameters, Handler handler) {
+public record Tool(String name, String description, JsonObject parameters, Handler handler,
+        Confirmation confirmation) {
+
+    /** A tool whose calls never need confirmation. */
+    public Tool(String name, String description, JsonObject parameters, Handler handler) {
+        this(name, description, parameters, handler, null);
+    }
 
     @FunctionalInterface
     public interface Handler {
         /** Returns the success body; throws ToolError on any failure. */
         JsonObject run(int userId, Args args) throws ToolError;
+    }
+
+    @FunctionalInterface
+    public interface Confirmation {
+        /**
+         * If this call is irreversible, a plain-language description of what
+         * it would do (shown to the user to confirm); null if it can run now.
+         * Throws ToolError for invalid input, like the handler.
+         */
+        String describe(int userId, Args args) throws ToolError;
+    }
+
+    /** Description of what this call would do if it needs confirmation, else null. */
+    public String confirmationFor(int userId, Args args) throws ToolError {
+        return confirmation == null ? null : confirmation.describe(userId, args);
     }
 
     /** This tool as a Gemini functionDeclaration. */

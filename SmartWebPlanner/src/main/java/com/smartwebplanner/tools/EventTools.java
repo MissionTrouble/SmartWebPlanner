@@ -8,14 +8,17 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Calendar event data access.
@@ -168,15 +171,16 @@ public final class EventTools {
         
         String frequency = args.optEnum("frequency", Recurrence.FREQUENCIES, null);
         String repeatUntilValue = args.str("repeat_until");
+        Set<DayOfWeek> days = Recurrence.parseDays(args.optStr("days", 100, null));
         LocalDate repeatUntil = null;
         List<LocalDateTime> occurrences;
-        
+
         if(frequency != null){
             repeatUntil = Recurrence.parseEndDate(start, repeatUntilValue);
-            occurrences = Recurrence.generate(start, frequency, repeatUntil);
+            occurrences = Recurrence.generate(start, frequency, repeatUntil, days);
         } else {
-            if (repeatUntilValue != null){
-                throw ToolError.badRequest("repeat_until requires a recurrence frequency");
+            if (repeatUntilValue != null || days != null){
+                throw ToolError.badRequest("repeat_until and days require a recurrence frequency");
             }
             
             occurrences = List.of(start);
@@ -231,7 +235,7 @@ public final class EventTools {
                 
                 ps.setInt(1, userId);
                 ps.setString(2, frequency);
-                ps.setObject(3, start);
+                ps.setObject(3, occurrences.get(0)); // with days, may be later than start
                 ps.setObject(4, repeatUntil);
                 
                 ps.executeUpdate(); 
@@ -345,6 +349,11 @@ public final class EventTools {
     /**
      * Calendar UI: edit an existing event (dialog save or drag). Overlaps are
      * allowed like in the UI; task_id is left unchanged.
+     *
+     * With apply_to_series=true and an event that belongs to a recurring
+     * series, every occurrence gets the new title, category, priority, notes
+     * and locked flag, and is shifted by the same amount this occurrence's
+     * start moved, with this occurrence's new duration.
      */
     public static JsonObject updateEvent(int userId, Args args) throws ToolError {
         Integer eventId = args.optInt("id", 1, Integer.MAX_VALUE);
@@ -353,72 +362,356 @@ public final class EventTools {
         LocalDateTime start = args.requiredTime("start");
         LocalDateTime end = args.requiredTime("end");
         if (!end.isAfter(start)) throw ToolError.badRequest("end must be after start.");
+        if (Duration.between(start, end).compareTo(Duration.ofHours(24)) > 0) {
+            throw ToolError.badRequest("An event can be at most 24 hours long.");
+        }
         Integer categoryId = args.optInt("category_id", 1, Integer.MAX_VALUE);
         if (categoryId == null) throw ToolError.badRequest("category_id is required.");
         String priority = args.optEnum("priority", Args.PRIORITIES, "");
         String notes = args.optStr("notes", 500, "");
         boolean locked = args.optBool("locked");
+        boolean wholeSeries = args.optBool("apply_to_series");
 
-        Connection c = null;
-        PreparedStatement ps = null;
-        ResultSet rs = null;
-        try {
-            c = Db.connect();
-            ps = c.prepareStatement("SELECT 1 FROM categories WHERE category_id = ? AND user_id = ?");
-            ps.setInt(1, categoryId);
-            ps.setInt(2, userId);
-            rs = ps.executeQuery();
-            if (!rs.next()) throw ToolError.badRequest("Unknown category.");
-            Db.close(rs, ps);
+        try (Connection c = Db.connect()) {
+            c.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT 1 FROM categories WHERE category_id = ? AND user_id = ?")) {
+                    ps.setInt(1, categoryId);
+                    ps.setInt(2, userId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw ToolError.badRequest("Unknown category.");
+                    }
+                }
 
-            ps = c.prepareStatement(
-                "UPDATE events SET category_id = ?, title = ?, start_time = ?, end_time = ?, "
-                    + "priority = ?, notes = ?, locked = ? WHERE event_id = ? AND user_id = ?");
-            ps.setInt(1, categoryId);
-            ps.setString(2, title);
-            ps.setObject(3, start);
-            ps.setObject(4, end);
-            ps.setString(5, priority);
-            ps.setString(6, notes);
-            ps.setBoolean(7, locked);
-            ps.setInt(8, eventId);
-            ps.setInt(9, userId);
-            if (ps.executeUpdate() == 0) throw new ToolError(404, "That entry no longer exists.");
-            Db.close(ps);
+                // The event as it is now: its series and where it starts.
+                LocalDateTime oldStart;
+                Integer recurrenceId;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT start_time, recurrence_id FROM events WHERE event_id = ? AND user_id = ? FOR UPDATE")) {
+                    ps.setInt(1, eventId);
+                    ps.setInt(2, userId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new ToolError(404, "That entry no longer exists.");
+                        oldStart = rs.getObject("start_time", LocalDateTime.class);
+                        int r = rs.getInt("recurrence_id");
+                        recurrenceId = rs.wasNull() ? null : r;
+                    }
+                }
 
-            ps = c.prepareStatement(SELECT_EVENTS + "WHERE e.event_id = ?");
-            ps.setInt(1, eventId);
-            rs = ps.executeQuery();
-            rs.next();
-            JsonObject out = ToolResult.success();
-            out.add("event", toJson(rs));
-            return out;
+                int updated;
+                if (wholeSeries && recurrenceId != null) {
+                    updated = updateSeries(c, userId, recurrenceId, title, categoryId, priority, notes, locked,
+                        Duration.between(oldStart, start).toMinutes(), Duration.between(start, end).toMinutes());
+                } else {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "UPDATE events SET category_id = ?, title = ?, start_time = ?, end_time = ?, "
+                                + "priority = ?, notes = ?, locked = ? WHERE event_id = ? AND user_id = ?")) {
+                        ps.setInt(1, categoryId);
+                        ps.setString(2, title);
+                        ps.setObject(3, start);
+                        ps.setObject(4, end);
+                        ps.setString(5, priority);
+                        ps.setString(6, notes);
+                        ps.setBoolean(7, locked);
+                        ps.setInt(8, eventId);
+                        ps.setInt(9, userId);
+                        updated = ps.executeUpdate();
+                    }
+                }
+
+                JsonObject out = ToolResult.success();
+                try (PreparedStatement ps = c.prepareStatement(SELECT_EVENTS + "WHERE e.event_id = ?")) {
+                    ps.setInt(1, eventId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new SQLException("Could not retrieve updated event.");
+                        out.add("event", toJson(rs));
+                    }
+                }
+                out.addProperty("updated", updated);
+                c.commit();
+                return out;
+            } catch (SQLException | ToolError | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        } catch (SQLIntegrityConstraintViolationException e) {
+            // uq_event_occurrence: two occurrences of a series at the same start time.
+            throw new ToolError(409, "Another entry in this series already starts at that time.");
         } catch (SQLException e) {
             throw ToolError.database(e);
-        } finally {
-            Db.close(rs, ps, c);
         }
     }
 
-    /** Calendar UI: delete one of the user's events. Deleting a missing event is not an error. */
+    /**
+     * Apply an edit to every occurrence of a series: same fields, starts moved
+     * by shiftMinutes, each lasting durationMinutes. Returns the rows updated.
+     */
+    private static int updateSeries(Connection c, int userId, int recurrenceId, String title, int categoryId,
+            String priority, String notes, boolean locked, long shiftMinutes, long durationMinutes)
+            throws SQLException {
+        // end_time is assigned before start_time so it reads the original
+        // start_time in both MySQL (left-to-right) and MariaDB. Rows are
+        // updated in the direction of the shift so no row ever lands on a
+        // start time another occurrence still holds (uq_event_occurrence).
+        int updated;
+        try (PreparedStatement ps = c.prepareStatement(
+                "UPDATE events SET category_id = ?, title = ?, priority = ?, notes = ?, locked = ?, "
+                    + "end_time = start_time + INTERVAL ? MINUTE, "
+                    + "start_time = start_time + INTERVAL ? MINUTE "
+                    + "WHERE recurrence_id = ? AND user_id = ? "
+                    + "ORDER BY start_time " + (shiftMinutes > 0 ? "DESC" : "ASC"))) {
+            ps.setInt(1, categoryId);
+            ps.setString(2, title);
+            ps.setString(3, priority);
+            ps.setString(4, notes);
+            ps.setBoolean(5, locked);
+            ps.setLong(6, shiftMinutes + durationMinutes);
+            ps.setLong(7, shiftMinutes);
+            ps.setInt(8, recurrenceId);
+            ps.setInt(9, userId);
+            updated = ps.executeUpdate();
+        }
+
+        // Keep the rule's first start (and end date, if the series moved past it) in step.
+        try (PreparedStatement ps = c.prepareStatement(
+                "UPDATE recurring_events r "
+                    + "JOIN (SELECT MIN(start_time) AS first_start, MAX(start_time) AS last_start "
+                    + "      FROM events WHERE recurrence_id = ?) s "
+                    + "SET r.first_start = s.first_start, "
+                    + "    r.repeat_until = GREATEST(r.repeat_until, DATE(s.last_start)) "
+                    + "WHERE r.recurrence_id = ? AND r.user_id = ?")) {
+            ps.setInt(1, recurrenceId);
+            ps.setInt(2, recurrenceId);
+            ps.setInt(3, userId);
+            ps.executeUpdate();
+        }
+        return updated;
+    }
+
+    /**
+     * Calendar UI: delete one of the user's events, or with series=true every
+     * occurrence of its recurring series (and the series rule). Deleting a
+     * missing event is not an error.
+     */
     public static JsonObject deleteEvent(int userId, Args args) throws ToolError {
         Integer eventId = args.optInt("id", 1, Integer.MAX_VALUE);
         if (eventId == null) throw ToolError.badRequest("id is required.");
+        boolean wholeSeries = args.optBool("series");
 
-        Connection c = null;
-        PreparedStatement ps = null;
-        try {
-            c = Db.connect();
-            ps = c.prepareStatement("DELETE FROM events WHERE event_id = ? AND user_id = ?");
-            ps.setInt(1, eventId);
-            ps.setInt(2, userId);
-            JsonObject out = ToolResult.success();
-            out.addProperty("deleted", ps.executeUpdate());
-            return out;
+        try (Connection c = Db.connect()) {
+            c.setAutoCommit(false);
+            try {
+                Integer recurrenceId = null;
+                if (wholeSeries) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "SELECT recurrence_id FROM events WHERE event_id = ? AND user_id = ?")) {
+                        ps.setInt(1, eventId);
+                        ps.setInt(2, userId);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next()) {
+                                int r = rs.getInt(1);
+                                recurrenceId = rs.wasNull() ? null : r;
+                            }
+                        }
+                    }
+                }
+
+                int deleted;
+                if (recurrenceId != null) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "DELETE FROM events WHERE recurrence_id = ? AND user_id = ?")) {
+                        ps.setInt(1, recurrenceId);
+                        ps.setInt(2, userId);
+                        deleted = ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "DELETE FROM recurring_events WHERE recurrence_id = ? AND user_id = ?")) {
+                        ps.setInt(1, recurrenceId);
+                        ps.setInt(2, userId);
+                        ps.executeUpdate();
+                    }
+                } else {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "DELETE FROM events WHERE event_id = ? AND user_id = ?")) {
+                        ps.setInt(1, eventId);
+                        ps.setInt(2, userId);
+                        deleted = ps.executeUpdate();
+                    }
+                }
+                c.commit();
+                JsonObject out = ToolResult.success();
+                out.addProperty("deleted", deleted);
+                return out;
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             throw ToolError.database(e);
-        } finally {
-            Db.close(ps, c);
+        }
+    }
+
+    /**
+     * update_event (agent tool): change only the fields given; everything
+     * else keeps its current value. Moving the start without an end keeps the
+     * duration. A category can be given by name or id. Locked entries can't
+     * be moved unless the call also sets locked=false. With apply_to_series,
+     * the change applies to every occurrence (see updateEvent); that case is
+     * irreversible and needs the user's confirmation first (see
+     * describeSeriesUpdate). The response includes "previous": the entry
+     * before the change, so a single-entry edit can be undone.
+     */
+    public static JsonObject patchEvent(int userId, Args args) throws ToolError {
+        int eventId = requiredId(args, "event_id");
+        JsonObject cur = loadEvent(userId, eventId);
+        LocalDateTime curStart = LocalDateTime.parse(cur.get("start").getAsString());
+        LocalDateTime curEnd = LocalDateTime.parse(cur.get("end").getAsString());
+
+        LocalDateTime start = args.optTime("start");
+        LocalDateTime end = args.optTime("end");
+        if (end == null) end = start == null ? curEnd : start.plus(Duration.between(curStart, curEnd));
+        if (start == null) start = curStart;
+
+        boolean locked = args.json().has("locked") ? args.optBool("locked") : cur.get("locked").getAsBoolean();
+        boolean moved = !start.equals(curStart) || !end.equals(curEnd);
+        if (moved && cur.get("locked").getAsBoolean() && locked) {
+            throw new ToolError(409, "\"" + cur.get("title").getAsString() + "\" is locked, so it can't be moved. "
+                + "Only if the student asked to move this entry, call again with locked=false.");
+        }
+
+        JsonObject merged = new JsonObject();
+        merged.addProperty("id", eventId);
+        merged.addProperty("title", args.optStr("title", 100, cur.get("title").getAsString()));
+        merged.addProperty("start", Args.format(start));
+        merged.addProperty("end", Args.format(end));
+        merged.addProperty("category_id", resolveCategoryId(userId, args, cur.get("category_id").getAsInt()));
+        merged.addProperty("priority", args.optEnum("priority", Args.PRIORITIES, cur.get("priority").getAsString()));
+        merged.addProperty("notes", args.optStr("notes", 500, cur.get("notes").getAsString()));
+        merged.addProperty("locked", locked);
+        merged.addProperty("apply_to_series", args.optBool("apply_to_series"));
+
+        JsonObject out = updateEvent(userId, new Args(merged));
+        out.add("previous", cur);
+        return out;
+    }
+
+    /** update_event's confirmation check: a whole-series edit is irreversible. */
+    public static String describeSeriesUpdate(int userId, Args args) throws ToolError {
+        if (!args.optBool("apply_to_series")) return null;
+        JsonObject cur = loadEvent(userId, requiredId(args, "event_id"));
+        if (cur.get("recurrence_id").isJsonNull()) return null; // not a series: a normal, reversible edit
+        int count = countWhere("SELECT COUNT(*) FROM events WHERE recurrence_id = ? AND user_id = ?",
+            cur.get("recurrence_id").getAsInt(), userId);
+
+        List<String> changes = new ArrayList<>();
+        String title = args.str("title");
+        if (title != null) changes.add("rename to \"" + title + "\"");
+        if (args.str("start") != null || args.str("end") != null) {
+            changes.add("move (this entry: " + describeTime(args, cur) + "; every other entry shifts by the same amount)");
+        }
+        if (args.str("category") != null) changes.add("category " + args.str("category"));
+        else if (args.str("category_id") != null) changes.add("category id " + args.str("category_id"));
+        if (args.str("priority") != null) changes.add("priority " + args.str("priority"));
+        if (args.str("notes") != null) changes.add("notes \"" + args.str("notes") + "\"");
+        if (args.json().has("locked")) changes.add(args.optBool("locked") ? "lock" : "unlock");
+        if (changes.isEmpty()) changes.add("no visible changes");
+
+        return "Change all " + count + " entries of the series \"" + cur.get("title").getAsString() + "\": "
+            + String.join(", ", changes) + ". Changes made to individual entries are overwritten.";
+    }
+
+    /**
+     * delete_event (agent tool): delete one entry, or with apply_to_series
+     * every entry of its recurring series. Always confirmed by the user first
+     * (see describeDelete), so this only runs from a confirmation.
+     */
+    public static JsonObject deleteEventTool(int userId, Args args) throws ToolError {
+        JsonObject cur = loadEvent(userId, requiredId(args, "event_id"));
+        JsonObject input = new JsonObject();
+        input.addProperty("id", cur.get("event_id").getAsInt());
+        input.addProperty("series", args.optBool("apply_to_series"));
+        JsonObject out = deleteEvent(userId, new Args(input));
+        out.add("previous", cur);
+        return out;
+    }
+
+    /** delete_event's confirmation check: deleting is always irreversible. */
+    public static String describeDelete(int userId, Args args) throws ToolError {
+        JsonObject cur = loadEvent(userId, requiredId(args, "event_id"));
+        String title = cur.get("title").getAsString();
+        if (args.optBool("apply_to_series") && !cur.get("recurrence_id").isJsonNull()) {
+            int count = countWhere("SELECT COUNT(*) FROM events WHERE recurrence_id = ? AND user_id = ?",
+                cur.get("recurrence_id").getAsInt(), userId);
+            return "Delete all " + count + " entries of the series \"" + title + "\".";
+        }
+        return "Delete the entry \"" + title + "\" on " + cur.get("start").getAsString().replace('T', ' ')
+            + "–" + cur.get("end").getAsString().substring(11) + ".";
+    }
+
+    private static String describeTime(Args args, JsonObject cur) throws ToolError {
+        LocalDateTime curStart = LocalDateTime.parse(cur.get("start").getAsString());
+        LocalDateTime curEnd = LocalDateTime.parse(cur.get("end").getAsString());
+        LocalDateTime start = args.optTime("start");
+        LocalDateTime end = args.optTime("end");
+        if (end == null) end = start == null ? curEnd : start.plus(Duration.between(curStart, curEnd));
+        if (start == null) start = curStart;
+        return Args.format(curStart).replace('T', ' ') + " → " + Args.format(start).replace('T', ' ')
+            + "–" + Args.format(end).substring(11);
+    }
+
+    /** One of the user's events as JSON (same shape as listEvents), or a 404 ToolError. */
+    private static JsonObject loadEvent(int userId, int eventId) throws ToolError {
+        try (Connection c = Db.connect();
+             PreparedStatement ps = c.prepareStatement(SELECT_EVENTS + "WHERE e.event_id = ? AND e.user_id = ?")) {
+            ps.setInt(1, eventId);
+            ps.setInt(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw new ToolError(404, "No entry with event_id " + eventId + ".");
+                return toJson(rs);
+            }
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+    }
+
+    /** category_id if given, else the category named by "category", else fallback. Must be the user's. */
+    private static int resolveCategoryId(int userId, Args args, int fallback) throws ToolError {
+        Integer id = args.optInt("category_id", 1, Integer.MAX_VALUE);
+        String name = args.optStr("category", 30, null);
+        if (id == null && name == null) return fallback;
+        try (Connection c = Db.connect();
+             PreparedStatement ps = c.prepareStatement(id != null
+                 ? "SELECT category_id FROM categories WHERE category_id = ? AND user_id = ?"
+                 : "SELECT category_id FROM categories WHERE LOWER(name) = LOWER(?) AND user_id = ?")) {
+            if (id != null) ps.setInt(1, id); else ps.setString(1, name);
+            ps.setInt(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw ToolError.badRequest("Unknown category. Available: " + categoryNames(c, userId) + ".");
+                return rs.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+    }
+
+    static int requiredId(Args args, String key) throws ToolError {
+        Integer id = args.optInt(key, 1, Integer.MAX_VALUE);
+        if (id == null) throw ToolError.badRequest(key + " is required.");
+        return id;
+    }
+
+    /** Run a SELECT COUNT(*) with two int parameters. */
+    static int countWhere(String sql, int a, int b) throws ToolError {
+        try (Connection c = Db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, a);
+            ps.setInt(2, b);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw ToolError.database(e);
         }
     }
 

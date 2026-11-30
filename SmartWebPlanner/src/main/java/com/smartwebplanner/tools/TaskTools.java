@@ -1,6 +1,7 @@
 package com.smartwebplanner.tools;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.smartwebplanner.db.Db;
 
@@ -8,15 +9,19 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-import java.time.LocalDate;
-import java.util.List;
-
-/** Task data access: the get_tasks and create_tasks agent tools. */
+/** Task data access: the get_tasks, create_tasks, update_task and delete_task agent tools. */
 public final class TaskTools {
 
     private static final Set<String> STATUS_FILTERS = Set.of("open", "todo", "in_progress", "done", "all");
@@ -68,8 +73,9 @@ public final class TaskTools {
         String priority = args.optEnum("priority", Args.PRIORITIES, "");
         String notes = args.optStr("notes", 500, "");
         String frequency = args.optEnum("frequency", Recurrence.FREQUENCIES, null);
-        String repeatUntil = args.str("repeat_until"); 
-        
+        String repeatUntil = args.str("repeat_until");
+        Set<DayOfWeek> days = Recurrence.parseDays(args.optStr("days", 100, null));
+
         if (frequency != null){
             return createRecurringTask(
                 userId,
@@ -79,12 +85,13 @@ public final class TaskTools {
                 priority,
                 notes,
                 frequency,
-                repeatUntil
+                repeatUntil,
+                days
             );
         }
         
-        if (repeatUntil != null){
-            throw ToolError.badRequest("repeat_until requires a recurrence frequency");
+        if (repeatUntil != null || days != null){
+            throw ToolError.badRequest("repeat_until and days require a recurrence frequency");
         }
 
         Connection c = null;
@@ -134,12 +141,13 @@ public final class TaskTools {
             String priority,
             String notes,
             String frequency,
-            String repeatUntilValue) throws ToolError{
+            String repeatUntilValue,
+            Set<DayOfWeek> days) throws ToolError{
         
         // Validate recurrence parameters
         LocalDate repeatUntil = Recurrence.parseEndDate(deadline, repeatUntilValue);
         
-        List<LocalDateTime> deadlines = Recurrence.generate(deadline, frequency, repeatUntil);
+        List<LocalDateTime> deadlines = Recurrence.generate(deadline, frequency, repeatUntil, days);
         
         String recurrenceSql = 
                 "INSERT INTO recurring_tasks "
@@ -162,8 +170,8 @@ public final class TaskTools {
                 try (PreparedStatement ps = c.prepareStatement(recurrenceSql, Statement.RETURN_GENERATED_KEYS)){
                     ps.setInt(1, userId);
                     ps.setString(2, frequency);
-                    ps.setObject(3, deadline);
-                    ps.setObject(4, repeatUntil); 
+                    ps.setObject(3, deadlines.get(0)); // with days, may be later than deadline
+                    ps.setObject(4, repeatUntil);
                     
                     ps.executeUpdate(); 
                     
@@ -239,6 +247,198 @@ public final class TaskTools {
             }
         } catch (SQLException e){
             throw ToolError.database(e);
+        }
+    }
+
+    private static final Set<String> STATUSES = Set.of("todo", "in_progress", "done");
+
+    /**
+     * update_task (agent tool): change only the fields given.
+     * status and deadline always apply to this task alone. With
+     * apply_to_series on a recurring task, title, estimate_minutes, priority
+     * and notes apply to every task in the series; that case is irreversible
+     * and needs the user's confirmation first (see describeSeriesUpdate).
+     * The response includes "previous": the task before the change.
+     */
+    public static JsonObject updateTask(int userId, Args args) throws ToolError {
+        int taskId = EventTools.requiredId(args, "task_id");
+        Map<String, Object> own = new LinkedHashMap<>();    // this task only
+        Map<String, Object> shared = new LinkedHashMap<>(); // whole series when apply_to_series
+        String status = args.optEnum("status", STATUSES, null);
+        if (status != null) own.put("status", status);
+        LocalDateTime deadline = args.optTime("deadline");
+        if (deadline != null) own.put("deadline", deadline);
+        String title = args.optStr("title", 100, null);
+        if (title != null) shared.put("title", title);
+        Integer estimate = args.optInt("estimate_minutes", 1, 6000);
+        if (estimate != null) shared.put("estimate_minutes", estimate);
+        String priority = args.optEnum("priority", Args.PRIORITIES, null);
+        if (priority != null) shared.put("priority", priority);
+        String notes = args.optStr("notes", 500, null);
+        if (notes != null) shared.put("notes", notes);
+        if (own.isEmpty() && shared.isEmpty()) {
+            throw ToolError.badRequest("Nothing to change: give at least one of title, deadline, "
+                + "estimate_minutes, priority, status, notes.");
+        }
+
+        try (Connection c = Db.connect()) {
+            c.setAutoCommit(false);
+            try {
+                JsonObject previous = loadTask(c, userId, taskId);
+                boolean wholeSeries = args.optBool("apply_to_series") && !previous.get("recurrence_id").isJsonNull();
+
+                int updated = 0;
+                if (wholeSeries && !shared.isEmpty()) {
+                    updated = update(c, shared, "recurrence_id = ? AND user_id = ?",
+                        previous.get("recurrence_id").getAsInt(), userId);
+                } else {
+                    own.putAll(shared);
+                }
+                if (!own.isEmpty()) {
+                    int n = update(c, own, "task_id = ? AND user_id = ?", taskId, userId);
+                    updated = Math.max(updated, n);
+                }
+
+                JsonObject out = ToolResult.success();
+                out.add("task", loadTask(c, userId, taskId));
+                out.add("previous", previous);
+                out.addProperty("updated", updated);
+                c.commit();
+                return out;
+            } catch (SQLException | ToolError | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        } catch (SQLIntegrityConstraintViolationException e) {
+            // uq_task_occurrence: two tasks of one series with the same deadline.
+            throw new ToolError(409, "Another task in this series already has that deadline.");
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+    }
+
+    /** update_task's confirmation check: changing a whole series is irreversible. */
+    public static String describeSeriesUpdate(int userId, Args args) throws ToolError {
+        if (!args.optBool("apply_to_series")) return null;
+        List<String> changes = new ArrayList<>();
+        if (args.str("title") != null) changes.add("rename to \"" + args.str("title") + "\"");
+        if (args.str("estimate_minutes") != null) changes.add("estimate " + args.str("estimate_minutes") + " min");
+        if (args.str("priority") != null) changes.add("priority " + args.str("priority"));
+        if (args.str("notes") != null) changes.add("notes \"" + args.str("notes") + "\"");
+        if (changes.isEmpty()) return null; // only status/deadline: they never apply to the series
+
+        int taskId = EventTools.requiredId(args, "task_id");
+        JsonObject task;
+        try (Connection c = Db.connect()) {
+            task = loadTask(c, userId, taskId);
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+        if (task.get("recurrence_id").isJsonNull()) return null; // not a series: a normal, reversible edit
+        int count = EventTools.countWhere("SELECT COUNT(*) FROM tasks WHERE recurrence_id = ? AND user_id = ?",
+            task.get("recurrence_id").getAsInt(), userId);
+        return "Change all " + count + " tasks of the series \"" + task.get("title").getAsString() + "\": "
+            + String.join(", ", changes) + ". Changes made to individual tasks are overwritten.";
+    }
+
+    /**
+     * delete_task (agent tool): delete one task, or with apply_to_series every
+     * task of its recurring series (and the series rule). Calendar blocks
+     * scheduled for the tasks stay, unlinked (events.task_id ON DELETE SET
+     * NULL). Always confirmed by the user first (see describeDelete).
+     */
+    public static JsonObject deleteTask(int userId, Args args) throws ToolError {
+        int taskId = EventTools.requiredId(args, "task_id");
+        try (Connection c = Db.connect()) {
+            c.setAutoCommit(false);
+            try {
+                JsonObject previous = loadTask(c, userId, taskId);
+                boolean wholeSeries = args.optBool("apply_to_series") && !previous.get("recurrence_id").isJsonNull();
+                int deleted;
+                if (wholeSeries) {
+                    int recurrenceId = previous.get("recurrence_id").getAsInt();
+                    deleted = delete(c, "DELETE FROM tasks WHERE recurrence_id = ? AND user_id = ?", recurrenceId, userId);
+                    delete(c, "DELETE FROM recurring_tasks WHERE recurrence_id = ? AND user_id = ?", recurrenceId, userId);
+                } else {
+                    deleted = delete(c, "DELETE FROM tasks WHERE task_id = ? AND user_id = ?", taskId, userId);
+                }
+                c.commit();
+                JsonObject out = ToolResult.success();
+                out.addProperty("deleted", deleted);
+                out.add("previous", previous);
+                return out;
+            } catch (SQLException | ToolError | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+    }
+
+    /** delete_task's confirmation check: deleting is always irreversible. */
+    public static String describeDelete(int userId, Args args) throws ToolError {
+        int taskId = EventTools.requiredId(args, "task_id");
+        JsonObject task;
+        try (Connection c = Db.connect()) {
+            task = loadTask(c, userId, taskId);
+        } catch (SQLException e) {
+            throw ToolError.database(e);
+        }
+        String title = task.get("title").getAsString();
+        boolean wholeSeries = args.optBool("apply_to_series") && !task.get("recurrence_id").isJsonNull();
+
+        String what;
+        int linked;
+        if (wholeSeries) {
+            int recurrenceId = task.get("recurrence_id").getAsInt();
+            int count = EventTools.countWhere("SELECT COUNT(*) FROM tasks WHERE recurrence_id = ? AND user_id = ?",
+                recurrenceId, userId);
+            what = "Delete all " + count + " tasks of the series \"" + title + "\".";
+            linked = EventTools.countWhere("SELECT COUNT(*) FROM events e JOIN tasks t ON t.task_id = e.task_id "
+                + "WHERE t.recurrence_id = ? AND e.user_id = ?", recurrenceId, userId);
+        } else {
+            JsonElement deadline = task.get("deadline");
+            what = "Delete the task \"" + title + "\""
+                + (deadline.isJsonNull() ? "" : " (due " + deadline.getAsString().replace('T', ' ') + ")") + ".";
+            linked = EventTools.countWhere("SELECT COUNT(*) FROM events WHERE task_id = ? AND user_id = ?", taskId, userId);
+        }
+        if (linked > 0) {
+            what += " " + linked + " calendar block" + (linked == 1 ? "" : "s")
+                + " scheduled for it will stay on the calendar, no longer linked to a task.";
+        }
+        return what;
+    }
+
+    private static int delete(Connection c, String sql, int a, int b) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, a);
+            ps.setInt(2, b);
+            return ps.executeUpdate();
+        }
+    }
+
+    private static JsonObject loadTask(Connection c, int userId, int taskId) throws SQLException, ToolError {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT " + COLUMNS + " FROM tasks WHERE task_id = ? AND user_id = ?")) {
+            ps.setInt(1, taskId);
+            ps.setInt(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw new ToolError(404, "No task with task_id " + taskId + ".");
+                return toJson(rs);
+            }
+        }
+    }
+
+    /** UPDATE tasks SET <fields> WHERE <where> with two int parameters. Column names come from code, never input. */
+    private static int update(Connection c, Map<String, Object> fields, String where, int a, int b) throws SQLException {
+        String set = String.join(", ", fields.keySet().stream().map(k -> k + " = ?").toList());
+        try (PreparedStatement ps = c.prepareStatement("UPDATE tasks SET " + set + " WHERE " + where)) {
+            int i = 1;
+            for (Object v : fields.values()) ps.setObject(i++, v);
+            ps.setInt(i++, a);
+            ps.setInt(i, b);
+            return ps.executeUpdate();
         }
     }
 

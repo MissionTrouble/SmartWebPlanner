@@ -3,7 +3,7 @@ import { EVENT_NOTES_MAX, EVENT_TITLE_MAX } from "../model/validate.js";
 import { viewState } from "../state.js";
 import { CategoryStore } from "../store/categories.js";
 import { EventStore } from "../store/events.js";
-import { toDateStr } from "../util/dates.js";
+import { addDays, toDateStr } from "../util/dates.js";
 import { userMessage } from "../util/errors.js";
 
 export function createEventDialog() {
@@ -24,6 +24,8 @@ export function createEventDialog() {
   const recurrenceSection = document.getElementById("f-recurrence-section");
   const recurrenceFields = document.getElementById("f-recurrence-fields");
   const recurrencePreview = document.getElementById("f-recurrence-preview");
+  const seriesScope = document.getElementById("f-series-scope");
+  const applySeries = document.getElementById("f-apply-series");
   const dialogTitle = document.getElementById("dialog-title");
   const deleteBtn = document.getElementById("delete-btn");
   const formError = document.getElementById("form-error");
@@ -33,7 +35,11 @@ export function createEventDialog() {
   f.notes.maxLength = EVENT_NOTES_MAX;
 
   let editingId = null;
-  
+  let editingRecurring = false; // the entry being edited belongs to a series
+
+  /** Edits and deletes apply to the whole series (checkbox shown and ticked). */
+  const wholeSeries = () => editingRecurring && applySeries.checked;
+
   function updateRecurrenceFields(){
       const recurring = !editingId && f.frequency.value !== "";
       
@@ -81,6 +87,9 @@ export function createEventDialog() {
    */
   function open(ev) {
     editingId = ev?.id ?? null;
+    editingRecurring = !!editingId && ev.recurrenceId != null;
+    seriesScope.hidden = !editingRecurring;
+    applySeries.checked = true;
     dialogTitle.textContent = editingId ? "Edit entry" : "New entry";
     deleteBtn.hidden = !editingId;
     formError.hidden = true;
@@ -130,6 +139,11 @@ export function createEventDialog() {
   form.addEventListener("submit", async e => {
     e.preventDefault();
     const start = `${f.date.value}T${f.start.value}`;
+    // An end time before the start time means the entry runs past midnight
+    // (e.g. 23:00–00:30), so it ends on the next day.
+    const endDate = f.end.value < f.start.value
+      ? toDateStr(addDays(new Date(`${f.date.value}T00:00`), 1))
+      : f.date.value;
     await busy(async () => {
       try {
         await EventStore.save({
@@ -137,12 +151,13 @@ export function createEventDialog() {
           title: f.title.value.trim(),
           type: f.type.value,
           start,
-          end: `${f.date.value}T${f.end.value}`,
+          end: `${endDate}T${f.end.value}`,
           priority: f.priority.value,
           notes: f.notes.value.trim(),
           locked: isLocked(),
           frequency: !editingId ? f.frequency.value : "",
-          repeatUntil: !editingId ? f.repeatUntil.value : ""
+          repeatUntil: !editingId ? f.repeatUntil.value : "",
+          applyToSeries: wholeSeries(),
         });
       } catch (err) {
         return showError(userMessage(err, "save this entry"));
@@ -154,10 +169,12 @@ export function createEventDialog() {
   });
 
   deleteBtn.addEventListener("click", async () => {
-    if (!editingId || !confirm("Delete this event?")) return;
+    const series = wholeSeries();
+    const question = series ? "Delete every entry in this series?" : "Delete this entry?";
+    if (!editingId || !confirm(question)) return;
     await busy(async () => {
       try {
-        await EventStore.remove(editingId);
+        await EventStore.remove(editingId, { series });
       } catch (err) {
         return showError(userMessage(err, "delete this entry"));
       }
